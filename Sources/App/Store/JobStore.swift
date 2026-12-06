@@ -178,6 +178,14 @@ final class JobStore: ObservableObject {
         // 清理可能残留的半成品
         try? FileManager.default.removeItem(at: output)
 
+        // 图片是独立通道：不进音视频引擎路由，ImageIO 直接搞定。
+        if request.kind == .image {
+            let exporter = ImageExporter(input: input, output: output, options: request.image)
+            currentExporter = exporter
+            exporter.run(progress: progressHandler, completion: completion)
+            return
+        }
+
         let media = MediaProbe.info(for: input)
         let isGIFSource = MediaKind.detect(from: input) == .gif
         let playable = media.hasVideo || media.hasAudio || isGIFSource
@@ -235,6 +243,11 @@ final class JobStore: ObservableObject {
             currentExporter = exporter
             exporter.export(input: input, output: output, request: request,
                             progress: progress, completion: completion)
+        case .image:
+            // 图片走 ImageExporter，由 run() 提前分派，这里只做兜底。
+            let exporter = ImageExporter(input: input, output: output, options: request.image)
+            currentExporter = exporter
+            exporter.run(progress: progress, completion: completion)
         case .gif:
             let exporter = GifExporter()
             currentExporter = exporter

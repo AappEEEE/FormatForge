@@ -138,15 +138,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # main 分支每次构建成功 → 滚动更新同一个 release（tag: latest），
-      # 同名 asset 直接覆盖，下载页永远是最新一版。
-      - name: Publish rolling release (main)
+      # main 分支每次构建成功 → 单开一个 release（tag: build-<run_number>），
+      # ipa 文件名固定为 FormatForge-unsigned.ipa，版本只体现在 release 标题与 tag 上。
+      - name: Publish build release (main)
         if: github.ref == 'refs/heads/main' && success()
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
+          tag_name: build-${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          name: Latest unsigned build（格式转换）
+          name: 格式转换 build #${{ github.run_number }}
           make_latest: true
           fail_on_unmatched_files: true
           overwrite_files: true
@@ -156,12 +156,12 @@ jobs:
 
             | 项 | 值 |
             | --- | --- |
+            | 构建号 | `#${{ github.run_number }}` |
             | 分支 | `${{ github.ref_name }}` |
             | 提交 | `${{ github.sha }}` |
-            | 运行号 | `#${{ github.run_number }}` |
             | 工具链 | Xcode ${{ steps.toolchain.outputs.xcode }} · iOS SDK ${{ steps.toolchain.outputs.sdk }} |
             | 引擎 | ${{ steps.package.outputs.flavor }} |
-            | 大小 | ${{ steps.package.outputs.size }} 字节 |
+            | 文件 | `FormatForge-unsigned.ipa`（${{ steps.package.outputs.size }} 字节） |
             | SHA-256 | `${{ steps.package.outputs.sha256 }}` |
 
             自签参考：

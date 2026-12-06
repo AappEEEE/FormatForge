@@ -1,0 +1,26 @@
+只输出一个 Swift 文件的完整代码，不要任何解释文字。
+
+项目 FormatForge（SwiftUI，最低 iOS 15，Xcode 26 / Swift 6，无第三方依赖）。写 Sources/App/Engine/ImageEngine.swift，实现图片格式互转。
+
+接口签名不可改，调用方已按此写好：
+enum ImageContainer: String, Codable, CaseIterable, Identifiable { case jpeg, png, heic, heif, tiff, bmp, webp, avif } 另需 var id/title/fileExtension/detail/supportsAlpha/isNative。
+struct ImageOptions: Codable, Equatable { var container: ImageContainer = .jpeg; var quality: Double = 0.9; var maxDimension: CGFloat? = nil; var keepMetadata: Bool = true; var keepAlpha: Bool = true; var backgroundHex: String = "#FFFFFF" }
+struct ImageProbe { width, height, format, hasAlpha, byteSize, orientation }
+final class ImageExporter: JobCancellable { init(input: URL, output: URL, options: ImageOptions); func run(progress: @escaping (Double) -> Void, completion: @escaping (Result<Void, Error>) -> Void); func cancel(); static var supportedContainers: [ImageContainer] { get }; static func describe(source url: URL) -> ImageProbe }
+JobCancellable 项目里已定义为 protocol JobCancellable: AnyObject { func cancel() }，不要重复定义。
+
+技术要求：
+1 用 ImageIO（CGImageSource/CGImageDestination）+ CoreGraphics，不要用 UIImage 做重编码。
+2 解码阶段应用 EXIF orientation（CGImageSourceCreateThumbnailAtIndex 配 kCGImageSourceCreateThumbnailWithTransform，或手动按 orientation 旋转 CGImage），输出方向必须与系统预览一致。
+3 目标格式不支持 alpha（jpeg/bmp）而源带 alpha 时，用 backgroundHex 铺底再合成，不能出黑底。
+4 有 ICC 就带上，没有用 sRGB 设备 RGB。
+5 keepMetadata 为真时写回 EXIF/TIFF/GPS 字典，但写回前删除 kCGImagePropertyOrientation。
+6 maxDimension 为 nil 不缩放；否则等比缩到长边不超过它、短边至少 1px；CGContext 配 interpolationQuality = .high。
+7 progress 单调递增、最终 1.0，回调到主线程；run 必须立刻返回，重活放后台队列。
+8 cancel() 幂等；取消后只回调一次 .failure(ImageError.cancelled)；用 private finished 标志 + NSLock 防重复。
+9 heic/heif 用 UTType.heic / UTType.heif 的 identifier；webp/avif 若不在 CGImageDestinationCopyTypeIdentifiers() 里就返回 .unsupported，supportedContainers 必须实时计算过滤。
+10 Swift 6 严格并发：内部可变状态用 NSLock，闭包标 @Sendable，不要 nonisolated(unsafe)，不要全局可变变量。
+11 中文注释，用 // MARK: - 分段。
+12 enum ImageError: LocalizedError，错误消息中文。
+
+只输出一个 ```swift 代码块，第一行是 // Sources/App/Engine/ImageEngine.swift，别输出别的东西。

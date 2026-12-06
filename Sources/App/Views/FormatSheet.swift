@@ -68,6 +68,14 @@ struct FormatSheet: View {
             }
             let bytesPerSecond = Double(request.audioSampleRate) * Double(request.audioChannels.channelCount) * 2
             return Int64(bytesPerSecond * seconds * Double(files.count))
+        case .image:
+            // 按源文件体积粗估：有损格式约 0.7 倍，无损格式基本等于原体积。
+            let factor: Double = request.image.container.isLossy ? 0.7 : 1.0
+            let total = files.reduce(Int64(0)) { partial, file in
+                let attributes = try? FileManager.default.attributesOfItem(atPath: file.url.path)
+                return partial + ((attributes?[.size] as? NSNumber)?.int64Value ?? 0)
+            }
+            return Int64(Double(total) * factor)
         case .gif:
             let frames = seconds * Double(request.gifFPS)
             let perFrame = Double(request.gifWidth) * Double(request.gifWidth) * 0.05

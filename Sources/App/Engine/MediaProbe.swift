@@ -35,6 +35,22 @@ enum MediaProbe {
             return info
         }
 
+        let kind = MediaKind.detect(from: url)
+        if kind == .image {
+            if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+                let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+                let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+                // EXIF 方向为 5–8 时是旋转 90°，展示尺寸要对调。
+                let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+                let rotated = orientation >= 5
+                info.pixelWidth = rotated ? height : width
+                info.pixelHeight = rotated ? width : height
+                info.hasVideo = true
+            }
+            return info
+        }
+
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let duration = CMTimeGetSeconds(asset.duration)
         info.duration = duration.isFinite ? duration : 0
@@ -83,7 +99,8 @@ enum MediaProbe {
     }
 
     static func thumbnail(for url: URL, maxSize: CGSize = CGSize(width: 480, height: 480)) -> UIImage? {
-        if MediaKind.detect(from: url) == .gif {
+        let kind = MediaKind.detect(from: url)
+        if kind == .gif || kind == .image {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                   let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,

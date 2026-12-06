@@ -152,6 +152,12 @@ extension ConversionRequest {
                 return "\(audioContainer.title)-\(audioBitrate / 1000)k"
             }
             return audioContainer.title
+        case .image:
+            var tag = image.container.title
+            if let side = image.maxDimension {
+                tag += "-\(Int(side))"
+            }
+            return tag
         case .gif:
             return "GIF-\(gifFPS)fps"
         }

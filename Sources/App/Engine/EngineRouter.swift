@@ -114,6 +114,10 @@ enum EngineRouter {
             return videoPlan(request: request, playable: sourceIsPlayable, preference: preference)
         case .audio:
             return audioPlan(request: request, playable: sourceIsPlayable, preference: preference)
+        case .image:
+            return EnginePlan(engine: .native,
+                              remuxAfterNative: false,
+                              note: "ImageIO 直出，保留 EXIF 与色彩配置")
         case .gif:
             return EnginePlan(engine: .native,
                               remuxAfterNative: false,

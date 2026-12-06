@@ -14,6 +14,7 @@ import UniformTypeIdentifiers
 enum OutputKind: String, Codable, CaseIterable, Identifiable {
     case video
     case audio
+    case image
     case gif
 
     var id: String { rawValue }
@@ -22,6 +23,7 @@ enum OutputKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .video: return "视频"
         case .audio: return "音频"
+        case .image: return "图片"
         case .gif: return "GIF"
         }
     }
@@ -30,6 +32,7 @@ enum OutputKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .video: return "MP4 / MOV / M4V"
         case .audio: return "M4A / WAV / AIFF / CAF"
+        case .image: return "JPEG / PNG / HEIC / TIFF / WebP"
         case .gif: return "动态图，可调帧率与宽度"
         }
     }
@@ -38,7 +41,8 @@ enum OutputKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .video: return "film"
         case .audio: return "waveform"
-        case .gif: return "photo.on.rectangle.angled"
+        case .image: return "photo"
+        case .gif: return "photo.on.rectangle"
         }
     }
 }
@@ -280,10 +284,20 @@ struct ConversionRequest: Codable, Equatable {
     var gifFPS: Int = 12
     var gifWidth: Int = 480
 
+    /// 图片转换选项。用可选值是为了兼容旧版本持久化里没有这个键的 jobs.json。
+    var imageOptions: ImageOptions?
+
+    /// 图片选项的统一入口（未设置时返回默认值）。
+    var image: ImageOptions {
+        get { imageOptions ?? ImageOptions() }
+        set { imageOptions = newValue }
+    }
+
     var fileExtension: String {
         switch kind {
         case .video: return videoContainer.fileExtension
         case .audio: return audioContainer.fileExtension
+        case .image: return image.container.fileExtension
         case .gif: return "gif"
         }
     }
@@ -303,6 +317,18 @@ struct ConversionRequest: Codable, Equatable {
             parts.append("\(audioSampleRate / 1000)kHz")
             parts.append(audioChannels.title)
             if hasTrim { parts.append("已裁剪") }
+            return parts.joined(separator: " · ")
+        case .image:
+            var parts = [image.container.title]
+            if let side = image.maxDimension {
+                parts.append("长边 \(Int(side))")
+            } else {
+                parts.append("原尺寸")
+            }
+            if image.container.supportsAlpha && image.keepAlpha {
+                parts.append("保留透明")
+            }
+            parts.append("质量 \(Int((image.quality * 100).rounded()))")
             return parts.joined(separator: " · ")
         case .gif:
             var parts = ["GIF", "\(gifFPS)fps", "宽 \(gifWidth)"]
@@ -451,6 +477,7 @@ struct MediaFile: Identifiable, Equatable {
     var sizeText: String { SizeFormatter.format(bytes) }
 
     var durationText: String {
+        guard kind != .image else { return "" }
         guard duration > 0 else { return "--:--" }
         return TimeFormatter.clock(duration)
     }

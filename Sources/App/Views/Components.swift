@@ -7,6 +7,40 @@
 
 import SwiftUI
 
+// MARK: - 图片尺寸档位
+
+/// 图片最长边的缩放档位。原始尺寸用 0 表示，方便 Codable 与 UI 双向映射。
+enum ImageSizeOption: Int, CaseIterable, Identifiable {
+    case original = 0
+    case px4096 = 4096
+    case px2048 = 2048
+    case px1024 = 1024
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .original: return "原尺寸"
+        case .px4096: return "4096"
+        case .px2048: return "2048"
+        case .px1024: return "1024"
+        }
+    }
+
+    /// nil 表示不缩放。
+    var limit: CGFloat? {
+        self == .original ? nil : CGFloat(rawValue)
+    }
+
+    init(limit: CGFloat?) {
+        guard let limit = limit else {
+            self = .original
+            return
+        }
+        self = ImageSizeOption(rawValue: Int(limit.rounded())) ?? .original
+    }
+}
+
 // MARK: - 选项方块
 
 struct OptionTile: View {
@@ -104,6 +138,8 @@ struct ConversionOptionsEditor: View {
                 videoOptions
             case .audio:
                 audioOptions
+            case .image:
+                imageOptions
             case .gif:
                 gifOptions
             }
@@ -237,6 +273,74 @@ struct ConversionOptionsEditor: View {
             Text("帧率越高越流畅，文件也越大；宽度 320–480 适合聊天表情包。")
                 .font(.system(size: 11))
                 .foregroundColor(Theme.textTertiary)
+        }
+    }
+
+    // MARK: 图片
+
+    private var imageOptions: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ChipRow(title: "图片格式",
+                    items: ImageExporter.supportedContainers.isEmpty ? ImageContainer.allCases : ImageExporter.supportedContainers,
+                    label: { $0.title },
+                    selection: Binding(get: { request.image.container },
+                                       set: { request.image.container = $0 }))
+
+            Text(request.image.container.detail)
+                .font(.system(size: 11))
+                .foregroundColor(Theme.textTertiary)
+
+            if request.image.container.isLossy {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text("质量")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(Theme.textSecondary)
+                        Spacer()
+                        Text("\(Int((request.image.quality * 100).rounded()))%")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(Theme.accent)
+                    }
+                    Slider(value: Binding(get: { request.image.quality },
+                                          set: { request.image.quality = $0 }),
+                           in: 0.3...1.0)
+                        .tint(Theme.accent)
+                }
+            }
+
+            ChipRow(title: "最大长边",
+                    items: ImageSizeOption.allCases,
+                    label: { $0.title },
+                    selection: Binding(get: { ImageSizeOption(limit: request.image.maxDimension) },
+                                       set: { request.image.maxDimension = $0.limit }))
+
+            Toggle(isOn: Binding(get: { request.image.keepAlpha },
+                                 set: { request.image.keepAlpha = $0 })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("保留透明通道")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(Theme.textPrimary)
+                    Text(request.image.container.supportsAlpha
+                         ? "PNG / HEIC / TIFF / WebP 支持透明"
+                         : "当前格式不支持透明，会自动铺底色")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.textTertiary)
+                }
+            }
+            .disabled(!request.image.container.supportsAlpha)
+            .opacity(request.image.container.supportsAlpha ? 1 : 0.5)
+
+            Toggle(isOn: Binding(get: { request.image.keepMetadata },
+                                 set: { request.image.keepMetadata = $0 })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("保留 EXIF / GPS")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(Theme.textPrimary)
+                    Text("关掉可以去掉拍摄地点与设备信息")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.textTertiary)
+                }
+            }
         }
     }
 
