@@ -146,7 +146,7 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          name: 格式转换 build #${{ github.run_number }}
+          name: "格式转换 build #${{ github.run_number }}"
           make_latest: true
           fail_on_unmatched_files: true
           overwrite_files: true
