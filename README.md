@@ -63,6 +63,7 @@ iOS 上打不开的「mp4/mov」，绝大多数是下面几种，**一个字节�
 
 - **视频输出**：`mp4 mov m4v mkv webm avi ts flv`
 - **音频输出**：`m4a mp3 wav aiff caf flac alac ogg opus ac3 wma`
+- **图片输出**：`jpeg png heic heif tiff bmp webp avif`（能不能出 WebP / AVIF 取决于系统 ImageIO，不支持时那两档会自动隐藏）
 - **动图输出**：`gif`（视频 → GIF）或 `mp4`（GIF → 视频）
 - **画质预设**：原样封装 / 源分辨率 / 1080p / 720p / 540p / 480p / 360p
 - **输入**：不限。系统解不开的交给 FFmpeg 解；导入时探测不到时长也会明确提示，不会塞一个空任务进去。
@@ -76,6 +77,7 @@ iOS 上打不开的「mp4/mov」，绝大多数是下面几种，**一个字节�
 | 视频转音频 | 11 种音频格式，码率 / 采样率 / 声道可调（MP3 走 LAME，其余走原生或 FFmpeg） |
 | 音频转音频 | 全格式互转，包括 FLAC / ALAC / OGG / Opus |
 | GIF ↔ 视频 | 视频转 GIF（帧率/宽度/片段可调）；GIF 转 MP4 |
+| 图片转图片 | 8 种格式互转，质量滑杆、长边缩放（原尺寸/4096/2048/1024）、保留透明、保留 EXIF/GPS；解码期就按 EXIF 方向摆正，不会出现躺着的大头照 |
 | 批量队列 | 串行执行、实时进度、单任务取消/重试/删除、后台保活、状态持久化 |
 | 素材库 | 文件/相册导入、缩略图缓存、重命名、删除，结果一键存相册或分享 |
 | 容器体检 | 导入视频后自动分析容器结构，解释"为什么 iOS 打不开"，能无损修复就一键切过去 |
@@ -86,8 +88,10 @@ iOS 上打不开的「mp4/mov」，绝大多数是下面几种，**一个字节�
 2. **Actions** → `Build unsigned IPA` → **Run workflow**；push 到 `main` 会自动触发。
 3. 等 `macos-26` runner 跑完（首次约 6–10 分钟：要 `brew install xcodegen`，还要拉 60 MB 的 FFmpeg 二进制）。
 4. 产物两个出口，内容一样：
-   - **Releases**：[latest](https://github.com/AappEEEE/FormatForge/releases/latest) 上的 `FormatForge-unsigned.ipa`，main 每次构建成功就覆盖更新，页面里带提交 SHA、运行号、工具链版本、包大小与 SHA-256；
+   - **Releases**：`main` 每构建成功一次就**单开一个 release**，标题 `格式转换 build #<构建号>`、tag `build-<构建号>`，页面里带提交 SHA、工具链版本、包大小与 SHA-256；
    - **Artifacts**：本次运行页面底部 `FormatForge-unsigned-ipa`（保留 90 天）。
+
+   ipa 文件名**永远叫 `FormatForge-unsigned.ipa`**，版本只体现在 release 标题与 tag 上，自签脚本不用改路径。
 
 发正式版：`git tag v1.0.0 && git push origin v1.0.0` → 会额外生成一个以该 tag 命名、带自动更新说明的 Release，同时把 ipa 挂上去。
 
