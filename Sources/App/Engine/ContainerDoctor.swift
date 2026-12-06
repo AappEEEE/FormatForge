@@ -496,12 +496,12 @@ final class ContainerRepair: JobCancellable {
                 case .failed:
                     try? FileManager.default.removeItem(at: tempURL)
                     // 换下一个容器再试一次，多数是容器与轨道组合不受支持。
-                    self.attempt(candidates: candidates, index: index + 1, asset: asset, output: output,
-                                 progress: progress, completion: completion)
+                    self.attempt(candidates: candidates, index: index + 1, asset: asset, snapshot: snapshot,
+                                 output: output, progress: progress, completion: completion)
                 default:
                     try? FileManager.default.removeItem(at: tempURL)
-                    self.attempt(candidates: candidates, index: index + 1, asset: asset, output: output,
-                                 progress: progress, completion: completion)
+                    self.attempt(candidates: candidates, index: index + 1, asset: asset, snapshot: snapshot,
+                                 output: output, progress: progress, completion: completion)
                 }
             }
         }

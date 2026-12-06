@@ -235,7 +235,7 @@ enum MetadataKeeper {
 private extension Data {
     /// 粗略判断是否已经有 LIST/INFO：只在文件尾部 4 KB 内找，够用且便宜。
     var containsInfoChunk: Bool {
-        let tail = suffix(min(count, 4096))
+        let tail = suffix(Swift.min(count, 4096))
         guard let range = tail.range(of: Data("INFO".utf8)) else { return false }
         // "INFO" 出现在 LIST chunk 的 payload 开头，前 8 字节应该是 "LIST" + size
         let offset = distance(from: startIndex, to: range.lowerBound)
