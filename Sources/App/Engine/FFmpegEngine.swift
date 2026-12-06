@@ -189,6 +189,10 @@ final class FFmpegEngine: JobCancellable {
         }
         args += ["-i", inputURL.path]
 
+        // 元数据原样搬运（GPS、拍摄设备、创建时间、封面、语言标签）。
+        // 章节单独一层：只有 mp4/mov/mkv 这类支持章节的容器才写，避免 flv/avi 写头失败。
+        args += ["-map_metadata", "0"]
+
         switch request.kind {
         case .video: appendVideoArguments(&args, mode: mode)
         case .audio: appendAudioArguments(&args)
@@ -222,11 +226,11 @@ final class FFmpegEngine: JobCancellable {
 
         switch request.videoContainer {
         case .mp4, .m4v:
-            args += ["-movflags", "+faststart", "-f", "mp4"]
+            args += ["-map_chapters", "0", "-movflags", "+faststart+use_metadata_tags", "-f", "mp4"]
         case .mov:
-            args += ["-movflags", "+faststart", "-f", "mov"]
+            args += ["-map_chapters", "0", "-movflags", "+faststart+use_metadata_tags", "-f", "mov"]
         case .mkv:
-            args += ["-f", "matroska"]
+            args += ["-map_chapters", "0", "-f", "matroska"]
         case .ts:
             args += ["-f", "mpegts"]
         case .flv:
@@ -245,7 +249,8 @@ final class FFmpegEngine: JobCancellable {
         case .m4a:
             args += ["-c:a", "aac", "-f", "mp4"]
         case .mp3:
-            args += ["-c:a", "libmp3lame", "-f", "mp3"]
+            // ID3v2.3 + UTF-16 文本，中文标签在 iOS / 车机 / Windows 上都能读。
+            args += ["-c:a", "libmp3lame", "-id3v2_version", "3", "-write_id3v1", "0", "-f", "mp3"]
         case .wav:
             args += ["-c:a", "pcm_s16le", "-f", "wav"]
         case .aiff:

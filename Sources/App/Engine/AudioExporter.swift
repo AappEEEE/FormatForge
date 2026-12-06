@@ -97,6 +97,11 @@ final class AudioExporter {
         reader.add(trackOutput)
 
         let writer = try AVAssetWriter(outputURL: output, fileType: .m4a)
+        // AVAssetWriter 不会自动带 metadata，源文件的标题/作者/拍摄信息要显式搬过去。
+        writer.metadata = MetadataKeeper.portableItems(
+            MetadataKeeper.snapshot(of: input, fallbackTitle: input.deletingPathExtension().lastPathComponent),
+            allowID3Metadata: false
+        )
         let aacSettings: [String: Any] = [
             AVFormatIDKey: kAudioFormatMPEG4AAC,
             AVSampleRateKey: sampleRate,
@@ -187,7 +192,8 @@ final class AudioExporter {
         var normalized = request
         normalized.audioBitrate = 320_000
         normalized.audioContainer = .m4a
-        try exportM4A(asset: asset, output: tempM4A, request: normalized, range: range) { value in
+        let snapshot = MetadataKeeper.snapshot(of: input, fallbackTitle: input.deletingPathExtension().lastPathComponent)
+        try exportM4A(asset: asset, output: tempM4A, request: normalized, range: range, snapshot: snapshot) { value in
             progress(value * 0.7)
         }
 
@@ -226,6 +232,10 @@ final class AudioExporter {
             let value = 0.7 + 0.29 * min(1, Double(source.framePosition) / Double(totalFrames))
             DispatchQueue.main.async { progress(value) }
         }
+
+        // 纯 PCM 容器没有 AVFoundation 的 metadata 通道，只能手写 chunk（WAV 的 LIST/INFO、
+        // AIFF 的 NAME/AUTH/ANNO）；CAF 没有通用的文本标签方案，保持裸文件。
+        MetadataKeeper.writeSidecarTags(to: output, snapshot: snapshot, container: request.audioContainer)
     }
 
     /// 把任意带音轨的素材导出为 M4A（内部使用，同步等待）。
@@ -233,6 +243,7 @@ final class AudioExporter {
                            output: URL,
                            request: ConversionRequest,
                            range: CMTimeRange,
+                           snapshot: MetadataKeeper.Snapshot? = nil,
                            progress: @escaping (Double) -> Void) throws {
         let presets = AVAssetExportSession.exportPresets(compatibleWith: asset)
         var preset = AVAssetExportPresetAppleM4A
@@ -251,6 +262,9 @@ final class AudioExporter {
         }
         session.outputURL = output
         session.timeRange = range
+        if let snapshot {
+            session.metadata = MetadataKeeper.portableItems(snapshot, allowID3Metadata: false)
+        }
         if session.supportedFileTypes.contains(.m4a) {
             session.outputFileType = .m4a
         } else if let first = session.supportedFileTypes.first {

@@ -118,6 +118,11 @@ final class VideoExporter {
         }
 
         session.shouldOptimizeForNetworkUse = true
+        // 导出会话默认丢弃源 metadata（GPS、拍摄设备、创建时间、标题都会没），要显式回写。
+        session.metadata = MetadataKeeper.portableItems(
+            MetadataKeeper.snapshot(of: input, fallbackTitle: input.deletingPathExtension().lastPathComponent),
+            allowID3Metadata: false
+        )
         if !request.removeAudio && request.hasTrim {
             session.timeRange = range
         }

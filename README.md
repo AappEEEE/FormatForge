@@ -134,6 +134,7 @@ open FormatForge.xcodeproj      # 选自己的 Team 跑真机
 │  ├─ Models.swift                   # MediaFile / ConversionRequest / ConversionJob / MediaKind / VideoPreset
 │  ├─ Engine
 │  │  ├─ EngineRouter.swift           # 三引擎路由：原生 / FFmpeg / LAME，含可行性判断
+│  │  ├─ MetadataKeeper.swift         # 元数据搬运：AVFoundation 项回写 + WAV/AIFF chunk + ID3v2
 │  │  ├─ ContainerDoctor.swift        # MP4 box 扫描 + 容器体检 + 无损重封装（ContainerRepair）
 │  │  ├─ FFmpegEngine.swift           # 全容器转码；流拷贝优先，失败自动软编重试
 │  │  ├─ MP3Encoder.swift             # AVAssetReader 解码 → LAME 编码
@@ -150,6 +151,31 @@ open FormatForge.xcodeproj      # 选自己的 Team 跑真机
 ├─ project.minimal.yml               # 精简工程：CI 拉不到二进制时自动回退到这个
 └─ tools/make_icon.py                # 生成 1024 图标
 ```
+
+## 元数据怎么保
+
+标题、作者、GPS、拍摄设备、创建时间、封面、语言标记——转换后留不留得住，取决于**走哪个引擎、输出什么容器**。下表是实际行为：
+
+| 模式 | 输出 | 元数据 |
+|---|---|---|
+| 原生转码（VideoExporter） | MP4 / MOV / M4V | QuickTime 与 Common 项原样回写，旋转矩阵随轨道一起保留 |
+| 原生去音轨 / 裁剪 | 同上 | 同上；裁剪不改变标签 |
+| 无损重封装（ContainerRepair） | MP4 / MOV | 直通导出也显式回写，GPS、设备、时间不丢 |
+| AAC 提取（AudioExporter） | M4A | QuickTime 项回写；ID3 键空间过滤掉（混进 MP4 会让导出失败） |
+| PCM 容器 | WAV / AIFF | AVFoundation 没有 metadata 通道，手写 chunk：WAV 写 `LIST/INFO`（INAM/IART/ICMT/ICRD/ISFT），AIFF 写 `NAME/AUTH/ANNO` |
+| CAF | CAF | 没有通用文本标签方案，输出裸文件（音频数据完全相同） |
+| MP3（LAME） | MP3 | 编码完写 ID3v2.3（TIT2/TPE1/TIT3/TYER/TSSE），UTF-16 带 BOM，中文不乱码 |
+| FFmpeg 全格式 | 任意 | `-map_metadata 0` 全量搬；MP4/MOV 额外 `+use_metadata_tags`，MP3 `-id3v2_version 3`；章节只在 mp4/mov/mkv 写 |
+| 视频 → GIF | GIF | GIF 只有注释块，不写（GIF 本身没有元数据标准） |
+| GIF → MP4 | MP4 | 带上标题与创建时间 |
+
+三条硬限制，代码绕不过：
+
+1. **转码必然重算时间戳**。`creation_time` 保留源值，但设备型号这类字段只能靠回写源项。
+2. **不同容器的标签集合不同**：MP4 用 `©xyz` 原子、MKV 用任意键值、WAV 用 RIFF chunk，跨家族没有无损一一映射，只能保住语义相同的部分。
+3. **源文件本身没写标签，输出也不会有**，`-map_metadata 0` 不会凭空造信息。
+
+入口只有一个：`Engine/MetadataKeeper.swift`。以后新增引擎只要调 `snapshot(of:)` + `portableItems(_:allowID3Metadata:)`，纯容器再补一个 `writeSidecarTags` 分支。
 
 ## iOS 26 Liquid Glass
 

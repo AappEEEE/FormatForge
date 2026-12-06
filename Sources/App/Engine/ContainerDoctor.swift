@@ -404,6 +404,8 @@ final class ContainerRepair: JobCancellable {
                 guard let target = composition.addMutableTrack(withMediaType: track.mediaType,
                                                               preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
                 try? target.insertTimeRange(range, of: track, at: .zero)
+                // manual tracks do not inherit the rotation matrix; keep it or the video flips.
+                target.preferredTransform = track.preferredTransform
             }
             base = composition
         } else {
@@ -417,12 +419,16 @@ final class ContainerRepair: JobCancellable {
         case "m4v": candidates = [.m4v, .mp4, .mov]
         default: candidates = [.mp4, .mov]
         }
-        attempt(candidates: candidates, index: 0, asset: base, output: output, progress: progress, completion: completion)
+        let snapshot = MetadataKeeper.snapshot(of: input,
+                                                 fallbackTitle: input.deletingPathExtension().lastPathComponent)
+        attempt(candidates: candidates, index: 0, asset: base, snapshot: snapshot,
+                output: output, progress: progress, completion: completion)
     }
 
     private func attempt(candidates: [AVFileType],
                          index: Int,
                          asset: AVAsset,
+                         snapshot: MetadataKeeper.Snapshot,
                          output: URL,
                          progress: @escaping (Double) -> Void,
                          completion: @escaping (Result<Void, Error>) -> Void) {
@@ -438,13 +444,13 @@ final class ContainerRepair: JobCancellable {
 
         let fileType = candidates[index]
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
-            attempt(candidates: candidates, index: index + 1, asset: asset, output: output,
-                    progress: progress, completion: completion)
+            attempt(candidates: candidates, index: index + 1, asset: asset, snapshot: snapshot,
+                    output: output, progress: progress, completion: completion)
             return
         }
         guard session.supportedFileTypes.contains(fileType) else {
-            attempt(candidates: candidates, index: index + 1, asset: asset, output: output,
-                    progress: progress, completion: completion)
+            attempt(candidates: candidates, index: index + 1, asset: asset, snapshot: snapshot,
+                    output: output, progress: progress, completion: completion)
             return
         }
 
@@ -455,6 +461,8 @@ final class ContainerRepair: JobCancellable {
         session.outputURL = tempURL
         session.outputFileType = fileType
         session.shouldOptimizeForNetworkUse = true
+        // passthrough export does not carry metadata over automatically.
+        session.metadata = MetadataKeeper.portableItems(snapshot, allowID3Metadata: false)
         self.session = session
 
         let source = DispatchSource.makeTimerSource(queue: workQueue)

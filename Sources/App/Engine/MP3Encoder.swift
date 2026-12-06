@@ -199,6 +199,16 @@ final class MP3Encoder: JobCancellable {
         guard written > 0 else {
             throw ExportError.failed("没有写出任何音频数据")
         }
+
+        // MP3 没有 AVFoundation 的 metadata 通道，标签只能写 ID3v2；先关句柄再回写文件头。
+        try? handle.close()
+        MetadataKeeper.writeID3v2(
+            to: outputURL,
+            snapshot: MetadataKeeper.snapshot(
+                of: inputURL,
+                fallbackTitle: inputURL.deletingPathExtension().lastPathComponent
+            )
+        )
     }
 
     #endif

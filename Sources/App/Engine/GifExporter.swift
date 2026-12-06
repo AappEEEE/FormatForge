@@ -195,6 +195,10 @@ final class GifExporter {
             try? manager.removeItem(at: output)
         }
         let writer = try AVAssetWriter(outputURL: output, fileType: .mp4)
+        // GIF 源文件通常没有可搬的元数据，这里至少带上标题与创建时间，输出不会是一张白纸。
+        let snapshot = MetadataKeeper.snapshot(of: input,
+                                              fallbackTitle: input.deletingPathExtension().lastPathComponent)
+        writer.metadata = MetadataKeeper.portableItems(snapshot, allowID3Metadata: false)
         let settings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,
