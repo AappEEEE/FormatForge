@@ -1,8 +1,12 @@
 # FormatForge · 格式转换
 
-iOS 端的视频 / 音频 / GIF 转换工厂，纯原生 SwiftUI + AVFoundation，**零第三方依赖、零网络请求**。所有转换在本机完成，文件不出设备。
+[![Build unsigned IPA](https://github.com/AappEEEE/FormatForge/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/AappEEEE/FormatForge/actions/workflows/build-ipa.yml)
 
-仓库自带 GitHub Actions 流水线：**Public 仓库、不要证书、不要 Apple 开发者账号**，push 即产出可自签安装的未签名 `.ipa`。
+iOS 端的视频 / 音频 / GIF 转换工厂：界面纯 SwiftUI，主引擎走 AVFoundation 硬件编解码，FFmpeg 与 LAME 作为格式补充（二进制编进包内，运行时**零网络请求**，文件不出设备）。
+
+仓库自带 GitHub Actions 流水线：**Public 仓库、不要证书、不要 Apple 开发者账号**，push 即产出可自签安装的未签名 `.ipa`（约 10 MB，含 arm64 原生代码与 xcframework）。
+
+> 现成产物：打开 [Actions](https://github.com/AappEEEE/FormatForge/actions/workflows/build-ipa.yml) → 最新一次绿色运行 → 底部 Artifacts → `FormatForge-unsigned-ipa` → 解压得 `FormatForge-unsigned.ipa`。
 
 ---
 
