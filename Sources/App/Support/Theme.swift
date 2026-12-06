@@ -127,7 +127,6 @@ struct SectionHeader: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(Theme.textSecondary)
                 .textCase(.uppercase)
-                .kerning(0.6)
             if let subtitle = subtitle {
                 Text(subtitle)
                     .font(.system(size: 12))

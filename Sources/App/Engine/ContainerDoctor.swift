@@ -253,7 +253,7 @@ enum ContainerDoctor {
     private static func scanTopLevel(url: URL) -> (boxes: [Box], size: Int64)? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        let size = (try? handle.seekToEnd()) ?? 0
+        let size = Int64((try? handle.seekToEnd()) ?? 0)
         var offset: Int64 = 0
         var boxes: [Box] = []
 

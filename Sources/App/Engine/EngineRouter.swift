@@ -90,10 +90,10 @@ struct EnginePlan: Equatable {
     var engine: ConversionEngine
     /// 先用原生硬件转码成 MP4，再由 FFmpeg 换容器：兼顾速度与容器自由。
     var remuxAfterNative: Bool
-    /// 展示给用户的一句话说明，也用作失败时的兜底提示。
-    var note: String
     /// FFmpeg 阶段优先尝试流拷贝（目标容器不吃 H.264 时才有意义）。
     var preferCopy: Bool = false
+    /// 展示给用户的一句话说明，也用作失败时的兜底提示。
+    var note: String
 
     var badge: String {
         remuxAfterNative ? "原生 + FFmpeg" : engine.title
