@@ -18,6 +18,8 @@ struct HomeView: View {
 
     @State private var showFilePicker = false
     @State private var showPhotoPicker = false
+    @State private var showLivePhotoPicker = false
+    @State private var livePhotoImporter: LivePhotoImporter?
     @State private var sheetTarget: SheetTarget?
     @State private var selecting = false
     @State private var selection: Set<UUID> = []
@@ -121,6 +123,11 @@ struct HomeView: View {
                     importPhotoResults(results)
                 }
             }
+            .sheet(isPresented: $showLivePhotoPicker) {
+                LivePhotoPicker(selectionLimit: 0) { assets in
+                    importLivePhotoAssets(assets)
+                }
+            }
             .sheet(item: $sheetTarget) { target in
                 FormatSheet(files: target.files, initial: settings.defaultRequest) { request in
                     startConversion(files: target.files, request: request)
@@ -168,24 +175,38 @@ struct HomeView: View {
     }
 
     private var importRow: some View {
-        HStack(spacing: 10) {
-            Button {
-                showFilePicker = true
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "folder")
-                    Text("从文件导入")
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Button {
+                    showFilePicker = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "folder")
+                        Text("从文件导入")
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
+                .buttonStyle(SoftButtonStyle())
+
+                Button {
+                    showPhotoPicker = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "photo.on.rectangle")
+                        Text("从相册导入")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(SoftButtonStyle())
             }
-            .buttonStyle(SoftButtonStyle())
 
             Button {
-                showPhotoPicker = true
+                showLivePhotoPicker = true
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "photo.on.rectangle")
-                    Text("从相册导入")
+                    Image(systemName: "livephoto")
+                    Text("导入实况照片（可再转成普通视频）")
+                        .font(.system(size: 13, weight: .medium))
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -367,6 +388,37 @@ struct HomeView: View {
             selecting = false
         }
         selection.removeAll()
+    }
+
+    /// 导入相册里的实况照片：把配对资源导出到素材目录，视频作为素材入库。
+    private func importLivePhotoAssets(_ assets: [PHAsset]) {
+        guard !assets.isEmpty else { return }
+        let importer = LivePhotoImporter(assets: assets, destination: library.mediaDirectory)
+        livePhotoImporter = importer
+        library.importing = true
+
+        importer.run(progress: { _ in }, completion: { result in
+            DispatchQueue.main.async {
+                self.library.importing = false
+                self.livePhotoImporter = nil
+                switch result {
+                case .success(let bundles):
+                    guard !bundles.isEmpty else {
+                        self.showToast("这些照片没有可用的实况资源")
+                        return
+                    }
+                    self.library.importFiles(at: bundles.map { $0.videoURL }) { imported in
+                        if imported.isEmpty {
+                            self.showToast("实况照片导出失败")
+                        } else {
+                            self.showToast("已导入 \(imported.count) 张实况照片")
+                        }
+                    }
+                case .failure(let error):
+                    self.showToast(error.localizedDescription)
+                }
+            }
+        })
     }
 
     private func importPhotoResults(_ results: [PHPickerResult]) {
