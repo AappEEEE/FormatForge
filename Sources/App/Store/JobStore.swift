@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import CoreMedia
 import UIKit
 
 protocol JobCancellable: AnyObject {
@@ -209,7 +210,7 @@ final class JobStore: ObservableObject {
                                                          stillFormat: options.stillFormat,
                                                          stillQuality: options.stillQuality)
                 currentExporter = renderer
-                renderer.run(progress: { value in progressHandler(value * 0.55) }) { [weak self] result in
+                renderer.run(progress: { value in progressHandler(value * 0.55) }) { [weak self] (result: Result<Void, Error>) in
                     switch result {
                     case .failure(let error):
                         try? FileManager.default.removeItem(at: tempVideo)
