@@ -46,7 +46,9 @@ async function launch({ visible = false, headless = false } = {}) {
     headless,
     viewport: { width: 1440, height: 1000 },
     locale: 'zh-CN',
-    args: visible ? ['--window-size=1440,1000', '--no-first-run', '--lang=zh-CN'] : args()
+    args: visible
+      ? ['--window-size=1000,760', '--window-position=1420,120', '--no-first-run', '--lang=zh-CN']
+      : args()
   })
   const page = ctx.pages()[0] ?? (await ctx.newPage())
   await page.goto('https://gemini.google.com/app', { waitUntil: 'domcontentloaded', timeout: 60000 })
@@ -58,10 +60,15 @@ const INPUT = 'div[contenteditable="true"], rich-textarea div[contenteditable="t
 async function isLoggedIn(page) {
   try {
     await page.waitForSelector(INPUT, { timeout: 20000 })
-    return true
   } catch {
     return false
   }
+  // 未登录时页面会挂「登录即可保存活动记录 / Sign in to save」，比按钮选择器稳。
+  const signedOut = await page.evaluate(() => {
+    const text = document.body.innerText || ''
+    return text.includes('登录即可保存活动记录') || text.includes('Sign in to save')
+  })
+  return !signedOut
 }
 
 async function sleep(ms) { return new Promise(r => setTimeout(r, ms)) }

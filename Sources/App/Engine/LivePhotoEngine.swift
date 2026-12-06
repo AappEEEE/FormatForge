@@ -1313,7 +1313,7 @@ enum LivePhotoIO {
 
         while let group = adaptor.nextTimedMetadataGroup() {
             for item in group.items {
-                let isStillTimeItem = item.identifier == .quickTimeMetadataStillImageTime ||
+                let isStillTimeItem = item.identifier == AVMetadataIdentifier(rawValue: "mdta/com.apple.quicktime.still-image-time") ||
                     (item.keySpace == .quickTimeMetadata && (item.key as? String) == LivePhotoMetadataHelper.stillImageTimeKey)
                 if isStillTimeItem {
                     let startSeconds = CMTimeGetSeconds(group.timeRange.start)
