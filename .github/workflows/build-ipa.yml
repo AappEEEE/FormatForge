@@ -185,3 +185,15 @@ jobs:
           fail_on_unmatched_files: true
           overwrite_files: true
           files: out/FormatForge-unsigned.ipa
+          body: |
+            > 未签名 ipa：包内**没有 `_CodeSignature`**，需要自己用 Sideloadly / AltStore / TrollStore / codesign 签名后安装。
+
+            | 项 | 值 |
+            | --- | --- |
+            | 提交 | `${{ github.sha }}` |
+            | 工具链 | Xcode ${{ steps.toolchain.outputs.xcode }} · iOS SDK ${{ steps.toolchain.outputs.sdk }} |
+            | 引擎 | ${{ steps.package.outputs.flavor }} |
+            | 大小 | ${{ steps.package.outputs.size }} 字节 |
+            | SHA-256 | `${{ steps.package.outputs.sha256 }}` |
+
+            构建记录：[#${{ github.run_number }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
