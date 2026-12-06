@@ -41,6 +41,30 @@ enum ImageSizeOption: Int, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - 实况时长档位
+
+/// 实况照片的短片时长。Apple 默认 3 秒，1–5 秒都能被系统识别。
+enum LivePhotoDuration: Double, CaseIterable, Identifiable {
+    case one = 1.0
+    case oneHalf = 1.5
+    case two = 2.0
+    case twoHalf = 2.5
+    case three = 3.0
+    case four = 4.0
+    case five = 5.0
+
+    var id: Double { rawValue }
+
+    var title: String {
+        String(format: "%gs", rawValue)
+    }
+
+    /// 把任意秒数吸附到最近的档位，保证 UI 选中态与数据一致。
+    static func nearest(_ value: Double) -> LivePhotoDuration {
+        allCases.min(by: { abs($0.rawValue - value) < abs($1.rawValue - value) }) ?? .three
+    }
+}
+
 // MARK: - 选项方块
 
 struct OptionTile: View {
@@ -142,6 +166,8 @@ struct ConversionOptionsEditor: View {
                 imageOptions
             case .gif:
                 gifOptions
+            case .livePhoto:
+                livePhotoOptions
             }
 
             if canTrim {
@@ -337,6 +363,84 @@ struct ConversionOptionsEditor: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundColor(Theme.textPrimary)
                     Text("关掉可以去掉拍摄地点与设备信息")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.textTertiary)
+                }
+            }
+        }
+    }
+
+    // MARK: 实况照片
+
+    private var livePhotoOptions: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("实况照片 = 一张静帧 + 一段短片。设成锁屏壁纸时系统从静帧起播，静帧位置留在 0 秒才不会跳帧。")
+                .font(.system(size: 11))
+                .foregroundColor(Theme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ChipRow(title: "实况时长",
+                    items: LivePhotoDuration.allCases,
+                    label: { $0.title },
+                    selection: Binding(get: { LivePhotoDuration.nearest(request.livePhoto.duration) },
+                                       set: { request.livePhoto.duration = $0.rawValue }))
+
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text("起始位置")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Theme.textSecondary)
+                    Spacer()
+                    Text(TimeFormatter.clock(request.livePhoto.startTime))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Theme.accent)
+                }
+                Slider(value: Binding(get: { request.livePhoto.startTime },
+                                      set: { request.livePhoto.startTime = $0 }),
+                       in: 0...max(0.5, endLimit - request.livePhoto.duration))
+                    .tint(Theme.accent)
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text("静帧位置")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Theme.textSecondary)
+                    Spacer()
+                    Text(String(format: "%.1fs", request.livePhoto.stillTime))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(request.livePhoto.stillTime < 0.05 ? Theme.mint : Theme.amber)
+                }
+                Slider(value: Binding(get: { request.livePhoto.stillTime },
+                                      set: { request.livePhoto.stillTime = $0 }),
+                       in: 0...max(0.1, request.livePhoto.duration - 0.1))
+                    .tint(Theme.accent)
+                Text(request.livePhoto.stillTime < 0.05
+                     ? "静帧与播放首帧对齐，适合做锁屏壁纸"
+                     : "静帧不在首帧，壁纸解锁时会先闪一下再动")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.textTertiary)
+            }
+
+            ChipRow(title: "静帧格式",
+                    items: StillFormat.allCases,
+                    label: { $0.title },
+                    selection: Binding(get: { request.livePhoto.stillFormat },
+                                       set: { request.livePhoto.stillFormat = $0 }))
+
+            ChipRow(title: "静帧长边",
+                    items: ImageSizeOption.allCases,
+                    label: { $0.title },
+                    selection: Binding(get: { ImageSizeOption(limit: request.livePhoto.maxDimension) },
+                                       set: { request.livePhoto.maxDimension = $0.limit }))
+
+            Toggle(isOn: Binding(get: { request.livePhoto.keepOriginalAudio },
+                                 set: { request.livePhoto.keepOriginalAudio = $0 })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("保留原声")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(Theme.textPrimary)
+                    Text("壁纸不播声音，但相册里长按会播")
                         .font(.system(size: 11))
                         .foregroundColor(Theme.textTertiary)
                 }

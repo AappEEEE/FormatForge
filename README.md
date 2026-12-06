@@ -2,7 +2,7 @@
 
 [![Build unsigned IPA](https://github.com/AappEEEE/FormatForge/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/AappEEEE/FormatForge/actions/workflows/build-ipa.yml)
 
-iOS 端的视频 / 音频 / GIF 转换工厂：界面纯 SwiftUI，主引擎走 AVFoundation 硬件编解码，FFmpeg 与 LAME 作为格式补充（二进制编进包内，运行时**零网络请求**，文件不出设备）。
+iOS 端的视频 / 音频 / 图片 / 实况照片转换工厂：界面纯 SwiftUI，主引擎走 AVFoundation 硬件编解码，FFmpeg 与 LAME 作为格式补充（二进制编进包内，运行时**零网络请求**，文件不出设备）。
 
 仓库自带 GitHub Actions 流水线：**Public 仓库、不要证书、不要 Apple 开发者账号**，push 即产出可自签安装的未签名 `.ipa`（约 10 MB，含 arm64 原生代码与 xcframework）。
 
@@ -59,12 +59,32 @@ iOS 上打不开的「mp4/mov」，绝大多数是下面几种，**一个字节�
 
 设置里可以切「自动 / 原生优先 / FFmpeg 优先」；转换面板顶部会实时显示这次任务走哪个引擎、可能踩什么坑，不可行时按钮直接变灰并说明原因。
 
+## 主打能力：实况照片（Live Photo）
+
+大多数号称「视频转实况照片」的工具只能把文件塞进相册，**设成锁屏壁纸就露馅**：画面会先静止、再跳一下、然后才动。原因是实况照片不是「一张图 + 一段视频」这么简单，它有两份元数据必须严丝合缝地对齐。
+
+本项目把这几个坑逐个填了：
+
+| 坑 | 后果 | 这里的做法 |
+| --- | --- | --- |
+| 静帧不是播放首帧 | 设壁纸解锁时，画面从静帧位置突然跳到首帧 | 壁纸模式强制静帧落在剪辑段第 0 帧，并把它作为短片起播点 |
+| still-image-time 写的是"想要"的时间 | 系统按这个时间去定位，偏几帧就跳 | 用 AVAssetImageGenerator 精确解码（equestedTimeTolerance 归零），拿**真实 PTS** 写进关键帧轨 |
+| 标识符只写在 asset 级 | 相册不认，长按不动 | 同时写 asset 级与视频轨级 com.apple.quicktime.content.identifier，并在导出后回读校验 |
+| 静帧只写 EXIF UserComment | 部分系统版本读不到，配对失败 | 优先写 IPTC Extension ContentIdentifier，MakerApple / EXIF 作为兜底 |
+| 横屏视频直接当壁纸 | 锁屏被裁掉或留黑边 | 壁纸模式按机型屏幕分辨率（16 Pro Max / 16 Pro / 15·16 / Plus）输出竖屏满屏，可选铺满裁切或完整留边 |
+| 关键帧太稀疏 | 锁屏滑动时定位漂、播放不跟手 | 壁纸模式走重编码，而不是流拷贝，保证首帧是关键帧且间隔可控 |
+| 没有关键帧轨 | 系统不知道"哪一帧是静帧" | 用 CMMetadataFormatDescriptionCreateWithMetadataSpecifications 建 mebx 轨，写入单条 mdta/com.apple.quicktime.still-image-time |
+
+反向（实况照片 → 普通视频）同样是精确处理：剥掉关键帧轨与标识符，按目标容器流拷贝或重编码，导出的文件在任何播放器里都不会被误认成半张实况照片。
+
+**用法**：素材库里选一段视频 → 输出类型选「实况照片」→ 时长 3 秒、静帧位置留 0 秒 → 转换完成自动成对写入相册 → 设置 → 墙纸 → 选这张照片 → 锁屏长按就有动效。
 ## 格式矩阵
 
 - **视频输出**：`mp4 mov m4v mkv webm avi ts flv`
 - **音频输出**：`m4a mp3 wav aiff caf flac alac ogg opus ac3 wma`
 - **图片输出**：`jpeg png heic heif tiff bmp webp avif`（能不能出 WebP / AVIF 取决于系统 ImageIO，不支持时那两档会自动隐藏）
 - **动图输出**：`gif`（视频 → GIF）或 `mp4`（GIF → 视频）
+- **实况照片**：视频 → 实况照片（1–5 秒，静帧格式 HEIC / JPEG），实况照片 → 普通视频
 - **画质预设**：原样封装 / 源分辨率 / 1080p / 720p / 540p / 480p / 360p
 - **输入**：不限。系统解不开的交给 FFmpeg 解；导入时探测不到时长也会明确提示，不会塞一个空任务进去。
 
@@ -81,6 +101,7 @@ iOS 上打不开的「mp4/mov」，绝大多数是下面几种，**一个字节�
 | 批量队列 | 串行执行、实时进度、单任务取消/重试/删除、后台保活、状态持久化 |
 | 素材库 | 文件/相册导入、缩略图缓存、重命名、删除，结果一键存相册或分享 |
 | 容器体检 | 导入视频后自动分析容器结构，解释"为什么 iOS 打不开"，能无损修复就一键切过去 |
+| **实况照片** | 视频 → 实况照片（精确到帧的静帧对齐、双轨标识符、still-image-time 关键帧轨），实况照片 → 普通视频；壁纸预设按 iPhone 屏幕分辨率输出竖屏满屏 |
 
 ## 用 GitHub Actions 出 ipa
 

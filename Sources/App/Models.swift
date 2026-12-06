@@ -16,6 +16,7 @@ enum OutputKind: String, Codable, CaseIterable, Identifiable {
     case audio
     case image
     case gif
+    case livePhoto
 
     var id: String { rawValue }
 
@@ -25,6 +26,7 @@ enum OutputKind: String, Codable, CaseIterable, Identifiable {
         case .audio: return "音频"
         case .image: return "图片"
         case .gif: return "GIF"
+        case .livePhoto: return "实况照片"
         }
     }
 
@@ -34,6 +36,7 @@ enum OutputKind: String, Codable, CaseIterable, Identifiable {
         case .audio: return "M4A / WAV / AIFF / CAF"
         case .image: return "JPEG / PNG / HEIC / TIFF / WebP"
         case .gif: return "动态图，可调帧率与宽度"
+        case .livePhoto: return "3 秒动态 + 静帧，直接设锁屏壁纸"
         }
     }
 
@@ -43,6 +46,7 @@ enum OutputKind: String, Codable, CaseIterable, Identifiable {
         case .audio: return "waveform"
         case .image: return "photo"
         case .gif: return "photo.on.rectangle"
+        case .livePhoto: return "livephoto"
         }
     }
 }
@@ -287,10 +291,19 @@ struct ConversionRequest: Codable, Equatable {
     /// 图片转换选项。用可选值是为了兼容旧版本持久化里没有这个键的 jobs.json。
     var imageOptions: ImageOptions?
 
+    /// 实况照片选项。同样用可选值兼容旧持久化。
+    var livePhotoOptions: LivePhotoOptions?
+
     /// 图片选项的统一入口（未设置时返回默认值）。
     var image: ImageOptions {
         get { imageOptions ?? ImageOptions() }
         set { imageOptions = newValue }
+    }
+
+    /// 实况照片选项的统一入口。
+    var livePhoto: LivePhotoOptions {
+        get { livePhotoOptions ?? LivePhotoOptions() }
+        set { livePhotoOptions = newValue }
     }
 
     var fileExtension: String {
@@ -299,6 +312,7 @@ struct ConversionRequest: Codable, Equatable {
         case .audio: return audioContainer.fileExtension
         case .image: return image.container.fileExtension
         case .gif: return "gif"
+        case .livePhoto: return "mov"
         }
     }
 
@@ -333,6 +347,14 @@ struct ConversionRequest: Codable, Equatable {
         case .gif:
             var parts = ["GIF", "\(gifFPS)fps", "宽 \(gifWidth)"]
             if hasTrim { parts.append("已裁剪") }
+            return parts.joined(separator: " · ")
+        case .livePhoto:
+            var parts = [livePhoto.stillFormat.title, String(format: "%.1f秒", livePhoto.duration)]
+            parts.append("静帧 \(String(format: "%.1f", livePhoto.stillTime))s")
+            if let side = livePhoto.maxDimension {
+                parts.append("长边 \(Int(side))")
+            }
+            if !livePhoto.keepOriginalAudio { parts.append("静音") }
             return parts.joined(separator: " · ")
         }
     }
@@ -489,6 +511,29 @@ struct MediaFile: Identifiable, Equatable {
 
     var baseName: String {
         (name as NSString).deletingPathExtension
+    }
+
+    /// 实况照片的配对资源：静帧旁边同名 mov，或配对短片旁边同名静帧。
+    /// 文件层面能配上的，就是一张完整的实况照片。
+    var livePhotoPair: URL? {
+        let fm = FileManager.default
+        let ext = url.pathExtension.lowercased()
+        if ["jpg", "jpeg", "heic", "heif"].contains(ext) {
+            let candidate = url.deletingPathExtension().appendingPathExtension("mov")
+            return fm.fileExists(atPath: candidate.path) ? candidate : nil
+        }
+        if ext == "mov" {
+            for imageExt in ["heic", "jpg", "jpeg"] {
+                let candidate = url.deletingPathExtension().appendingPathExtension(imageExt)
+                if fm.fileExists(atPath: candidate.path) { return candidate }
+            }
+        }
+        return nil
+    }
+
+    /// 是否是实况照片的一对文件之一。
+    var isLivePhotoAsset: Bool {
+        kind == .image && livePhotoPair != nil
     }
 
     static func make(url: URL) -> MediaFile {

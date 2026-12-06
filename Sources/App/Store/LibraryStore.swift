@@ -160,6 +160,8 @@ extension ConversionRequest {
             return tag
         case .gif:
             return "GIF-\(gifFPS)fps"
+        case .livePhoto:
+            return "实况-\(String(format: "%g", livePhoto.duration))s"
         }
     }
 }

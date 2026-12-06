@@ -186,6 +186,46 @@ final class JobStore: ObservableObject {
             return
         }
 
+        // 实况照片：一段视频拆成「静帧 + 带标识符的 MOV」，两条轨各自带 ContentIdentifier。
+        if request.kind == .livePhoto {
+            let options = request.livePhoto
+            let still = output.deletingPathExtension()
+                .appendingPathExtension(options.stillFormat.fileExtension)
+            try? FileManager.default.removeItem(at: still)
+            let builder = LivePhotoBuilder(inputVideo: input,
+                                           stillOutput: still,
+                                           videoOutput: output,
+                                           options: options)
+            currentExporter = builder
+            builder.run(progress: progressHandler) { [weak self] result in
+                switch result {
+                case .success:
+                    self?.complete(id, result: .success(()))
+                case .failure(let error):
+                    self?.complete(id, result: .failure(error))
+                }
+            }
+            return
+        }
+
+        // 反向：输入本来就是实况照片的配对短片，导出时顺手剥掉关键帧轨与标识符，
+        // 否则相册和第三方播放器会把它认成「半张实况照片」。
+        if request.kind == .video,
+           MediaKind.detect(from: input) == .video,
+           LivePhotoIO.stillTime(inVideo: input) != nil {
+            let total = MediaProbe.info(for: input).duration
+            let range = request.hasTrim ? request.timeRange(duration: total) : nil
+            let extractor = LivePhotoExtractor(videoInput: input,
+                                               stillInput: nil,
+                                               output: output,
+                                               container: request.videoContainer,
+                                               copyOnly: !request.hasTrim && request.videoPreset == .source,
+                                               trimRange: range)
+            currentExporter = extractor
+            extractor.run(progress: progressHandler, completion: completion)
+            return
+        }
+
         let media = MediaProbe.info(for: input)
         let isGIFSource = MediaKind.detect(from: input) == .gif
         let playable = media.hasVideo || media.hasAudio || isGIFSource
@@ -257,6 +297,19 @@ final class JobStore: ObservableObject {
             } else {
                 exporter.exportGIF(input: input, output: output, request: request,
                                    progress: progress, completion: completion)
+            }
+        case .livePhoto:
+            // 实况照片由 run() 提前分派，这里兜底走同一套构建器。
+            let still = output.deletingPathExtension()
+                .appendingPathExtension(request.livePhoto.stillFormat.fileExtension)
+            let builder = LivePhotoBuilder(inputVideo: input, stillOutput: still,
+                                           videoOutput: output, options: request.livePhoto)
+            currentExporter = builder
+            builder.run(progress: progress) { result in
+                switch result {
+                case .success: completion(.success(()))
+                case .failure(let error): completion(.failure(error))
+                }
             }
         }
     }

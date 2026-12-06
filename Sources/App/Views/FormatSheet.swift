@@ -80,6 +80,12 @@ struct FormatSheet: View {
             let frames = seconds * Double(request.gifFPS)
             let perFrame = Double(request.gifWidth) * Double(request.gifWidth) * 0.05
             return Int64(frames * perFrame * Double(files.count))
+        case .livePhoto:
+            // 视频码率按 6 Mbps 估，静帧按长边平方估，两者相加。
+            let video = request.livePhoto.duration * 6_000_000 / 8
+            let side = Double(request.livePhoto.maxDimension ?? 1600)
+            let still = side * side * 0.12
+            return Int64((video + still) * Double(files.count))
         }
     }
 

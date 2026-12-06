@@ -43,6 +43,15 @@ struct RootView: View {
             guard !autoSaved.contains(job.id) else { continue }
             autoSaved.insert(job.id)
             guard job.request.kind != .audio else { continue }
+
+            // 实况照片必须成对写入，单独写视频会丢掉静帧。
+            if job.request.kind == .livePhoto {
+                let still = job.outputURL.deletingPathExtension()
+                    .appendingPathExtension(job.request.livePhoto.stillFormat.fileExtension)
+                LivePhotoSaver.save(still: still, video: job.outputURL) { _ in }
+                continue
+            }
+
             PhotoLibrary.saveVideo(at: job.outputURL) { _ in }
         }
     }

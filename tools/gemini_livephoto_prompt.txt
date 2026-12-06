@@ -1,0 +1,71 @@
+只输出一个 Swift 文件的完整代码，不要任何解释文字。
+
+项目 FormatForge（SwiftUI，最低 iOS 15，Xcode 26 / Swift 5 语言模式，无第三方依赖，已 import Photos/PhotosUI/AVFoundation/ImageIO）。
+写 Sources/App/Engine/LivePhotoEngine.swift，实现 Apple 实况照片（Live Photo）与视频互转的核心。
+
+调用方已按下列签名写好，不可改动：
+
+enum StillFormat: String, Codable, CaseIterable, Identifiable { case heic, jpeg }  另需 id/title/fileExtension/detail
+struct LivePhotoOptions: Codable, Equatable {
+    var startTime: Double = 0        // 从视频第几秒开始取，不要超过 duration
+    var duration: Double = 3.0       // 实况长度，1.0–5.0
+    var stillTime: Double = 0.6      // 关键帧落在片段内的第几秒（0 ≤ stillTime ≤ duration）
+    var stillFormat: StillFormat = .heic
+    var stillQuality: Double = 0.9
+    var maxDimension: CGFloat? = nil // 关键帧长边上限，nil 表示原尺寸
+    var keepOriginalAudio: Bool = true
+}
+struct LivePhotoDiagnostics: Equatable {
+    var hasIdentifier: Bool
+    var identifierMatch: Bool
+    var identifier: String?
+    var hasStillImageTimeTrack: Bool
+    var stillTime: Double?
+    var duration: Double
+    var videoCodec: String
+    var audioCodec: String?
+    var stillPixelSize: CGSize
+    var videoPixelSize: CGSize
+    var issues: [String]
+    var headline: String        // 「配对正确」「标识符不一致」这类一句话结论
+    var advice: String          // 给用户的处理建议
+    var canPlayAsLivePhoto: Bool
+}
+enum LivePhotoError: LocalizedError { case cancelled, invalidSource, noVideoTrack, noStillFrame, unsupportedContainer, notLivePhoto(String), photoLibraryDenied, saveFailed(String), buildFailed(String) }
+final class LivePhotoBuilder: JobCancellable {
+    init(inputVideo: URL, stillOutput: URL, videoOutput: URL, options: LivePhotoOptions)
+    func run(progress: @escaping (Double) -> Void, completion: @escaping (Result<LivePhotoIdentifier, Error>) -> Void)
+    func cancel()
+}
+struct LivePhotoIdentifier { var identifier: String; var stillURL: URL; var videoURL: URL; var stillTime: Double; var duration: Double }
+final class LivePhotoExtractor: JobCancellable {
+    init(videoInput: URL, stillInput: URL?, output: URL, container: VideoContainer, copyOnly: Bool)
+    func run(progress: @escaping (Double) -> Void, completion: @escaping (Result<Void, Error>) -> Void)
+    func cancel()
+}
+enum LivePhotoIO {
+    static func identifier(inVideo url: URL) -> String?
+    static func identifier(inStill url: URL) -> String?
+    static func inspect(still: URL?, video: URL) -> LivePhotoDiagnostics
+    static func stillTime(inVideo url: URL) -> Double?
+}
+enum LivePhotoSaver {
+    static func save(still: URL, video: URL, completion: @escaping (Result<Void, Error>) -> Void)
+}
+JobCancellable 已定义为 protocol JobCancellable: AnyObject { func cancel() }，不要重复定义。VideoContainer 是项目里的枚举，含 .mp4/.mov/.m4v 等，有 .avFileType 与 .isNative 属性，直接用。
+
+硬性技术点，必须做到：
+1 content.identifier：新建一个 UUID 字符串（UUID().uuidString），用 AVMetadataItem 写成 mdta 标识 com.apple.quicktime.content.identifier，同时写进 MOV 的 asset 级 metadata 和视频轨的 metadata（两处都要，iOS 才认）。
+2 重建 MOV 用 AVAssetReader + AVAssetWriter，不要用 AVAssetExportSession（它不能写 timed metadata）。视频轨能 copy 就 ADTS 直通（AVAssetReaderTrackOutput 用 nil outputSettings + AVAssetWriterInput(sourceFormatHint:)，再手动写 sample buffer 与 attachments），容器/编解码不兼容时用 AVAssetWriterInputPixelBufferAdaptor 重编码到 H.264。音频轨同理会 copy，keepOriginalAudio 为假时不写音频。
+3 mebx 轨：必须手工构造 CMFormatDescription（CMMetadataFormatDescriptionCreateWithMetadataSpecifications），metadata specification 的 identifier 用 "mdta/com.apple.quicktime.still-image-time"，dataType 用 "com.apple.metadata.datatype.int8"；用 AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: desc) 加轨；在 stillTime 处写一个 AVTimedMetadataGroup（AVMutableMetadataItem，value 为 NSNumber(value: 0)），时长 0.1 秒。
+4 关键帧：AVAssetImageGenerator，appliesPreferredTrackTransform = true，requestedTimeTolerance 给 0.05 秒，取 startTime + stillTime 处的帧，maxDimension 非空时缩放到长边等于它；用 ImageIO 写 HEIC（UTType.heic，kCGImageDestinationLossyCompressionQuality）或 JPEG，同时把 identifier 写进静止图的 metadata（kCGImagePropertyIPTCDictionary 里的 "com.apple.quicktime.content.identifier" 不够，必须用 CGImageDestinationAddImageAndMetadata 的 CGImageMetadata 写 kCGImageMetadataPrefixIPTCExtension/Apple Maker 字段，或者直接写 EXIF UserComment 兜底），写不出就当非致命错误跳过。
+5 inspect：读视频 metadata 拿 identifier、扫 medata 轨（asset.tracks(withMediaType: .metadata) 里 formatDescriptions 的 identifier）判断 mebx 是否存在、用 AVMetadataItem 读 still-image-time 的数值；still 侧读 IPTC/EXIF 里的 identifier；两者都有但不相等 → identifierMatch = false 并给 advice。issues 里要写人话，比如「视频缺少 com.apple.quicktime.content.identifier，iOS 不会认成实况照片」「配对视频时长 8.2 秒，超出实况照片常规的 3 秒，微信等 App 可能只显示静态图」。
+6 LivePhotoExtractor：从配对视频导出成普通视频，container 传 .mp4/.mov 时用 AVAssetExportSession（.isNative 决定 presetName 用 Passthrough 还是 HighestQuality），progress 0–1；stillInput 非空时把它一并作为封面帧来源（不做也行，但别崩）。
+7 LivePhotoSaver：PHPhotoLibrary.requestAuthorization(for: .addOnly)，performChanges 里用 PHAssetCreationRequest.forAsset()，先 addResource(with: .photo, fileURL: still, options: nil) 再 addResource(with: .pairedVideo, fileURL: video, options: nil)，完成回调主线程。
+8 所有进度回调主线程、单调递增到 1.0；cancel() 幂等，用 NSLock + finished 标志，取消时删除半成品文件。
+9 后台队列用 DispatchQueue.global(qos: .userInitiated)，不要阻塞调用线程。
+10 Swift 5 语言模式，不要用 async/await，不要用 @Sendable 标注，不要用 actor。
+11 中文注释，// MARK: - 分段。
+12 错误消息中文。
+
+只输出一个 ```swift 代码块，第一行 // Sources/App/Engine/LivePhotoEngine.swift，别输出别的东西。

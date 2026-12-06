@@ -116,6 +116,7 @@ final class FFmpegEngine: JobCancellable {
         case .video: return request.videoContainer.supportsStreamCopy
         case .image: return true
         case .gif: return false
+        case .livePhoto: return true
         }
     }
 
@@ -199,6 +200,7 @@ final class FFmpegEngine: JobCancellable {
         case .audio: appendAudioArguments(&args)
         case .image: appendAudioArguments(&args)
         case .gif: appendGIFArguments(&args)
+        case .livePhoto: appendVideoArguments(&args, mode: mode)
         }
 
         args.append(outputURL.path)

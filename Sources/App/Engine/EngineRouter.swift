@@ -122,6 +122,10 @@ enum EngineRouter {
             return EnginePlan(engine: .native,
                               remuxAfterNative: false,
                               note: "系统帧生成器直接出图，无需外部引擎")
+        case .livePhoto:
+            return EnginePlan(engine: .native,
+                              remuxAfterNative: false,
+                              note: "AVFoundation 写两轨 + 标识符，静帧精确对齐播放首帧")
         }
     }
 
