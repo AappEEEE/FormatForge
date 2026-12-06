@@ -178,33 +178,109 @@ final class JobStore: ObservableObject {
         // 清理可能残留的半成品
         try? FileManager.default.removeItem(at: output)
 
+        let media = MediaProbe.info(for: input)
+        let isGIFSource = MediaKind.detect(from: input) == .gif
+        let playable = media.hasVideo || media.hasAudio || isGIFSource
+        let plan = EngineRouter.plan(for: request, sourceIsPlayable: playable)
+
+        guard plan.isFeasible else {
+            let reason = plan.note.isEmpty ? "当前构建不支持该格式" : plan.note
+            complete(id, result: .failure(ExportError.failed(reason)))
+            return
+        }
+
+        switch plan.engine {
+        case .native:
+            runNative(request: request, input: input, output: output,
+                      progress: progressHandler, completion: completion)
+        case .lame:
+            let encoder = MP3Encoder(input: input, output: output, request: request, duration: media.duration)
+            currentExporter = encoder
+            encoder.run(progress: progressHandler, completion: completion)
+        case .ffmpeg:
+            if plan.remuxAfterNative {
+                runRemuxAfterNative(request: request, input: input, output: output,
+                                    mediaDuration: media.duration,
+                                    progress: progressHandler, completion: completion)
+            } else {
+                let engine = FFmpegEngine(input: input, output: output, request: request,
+                                          duration: media.duration, preferCopy: plan.preferCopy)
+                currentExporter = engine
+                engine.run(progress: progressHandler, completion: completion)
+            }
+        }
+    }
+
+    /// 全原生路径：原样封装、硬件转码、音频、GIF。
+    private func runNative(request: ConversionRequest,
+                           input: URL,
+                           output: URL,
+                           progress: @escaping (Double) -> Void,
+                           completion: @escaping (Result<Void, Error>) -> Void) {
         switch request.kind {
         case .video:
             if request.videoPreset == .copy {
                 let repair = ContainerRepair()
                 currentExporter = repair
                 repair.run(input: input, output: output, request: request,
-                           progress: progressHandler, completion: completion)
+                           progress: progress, completion: completion)
                 return
             }
             let exporter = VideoExporter()
             currentExporter = exporter
             exporter.export(input: input, output: output, request: request,
-                            progress: progressHandler, completion: completion)
+                            progress: progress, completion: completion)
         case .audio:
             let exporter = AudioExporter()
             currentExporter = exporter
             exporter.export(input: input, output: output, request: request,
-                            progress: progressHandler, completion: completion)
+                            progress: progress, completion: completion)
         case .gif:
             let exporter = GifExporter()
             currentExporter = exporter
             if MediaKind.detect(from: input) == .gif {
                 exporter.exportMovieFromGIF(input: input, output: output, request: request,
-                                            progress: progressHandler, completion: completion)
+                                            progress: progress, completion: completion)
             } else {
                 exporter.exportGIF(input: input, output: output, request: request,
-                                   progress: progressHandler, completion: completion)
+                                   progress: progress, completion: completion)
+            }
+        }
+    }
+
+    /// 先硬件转码到临时 MP4（吃满 VideoToolbox），再由 FFmpeg 流拷贝换成目标容器。
+    private func runRemuxAfterNative(request: ConversionRequest,
+                                     input: URL,
+                                     output: URL,
+                                     mediaDuration: Double,
+                                     progress: @escaping (Double) -> Void,
+                                     completion: @escaping (Result<Void, Error>) -> Void) {
+        let temporary = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ff-intermediate-\(UUID().uuidString).mp4")
+        try? FileManager.default.removeItem(at: temporary)
+
+        var nativeRequest = request
+        nativeRequest.videoContainer = .mp4
+
+        let exporter = VideoExporter()
+        currentExporter = exporter
+        exporter.export(input: input, output: temporary, request: nativeRequest,
+                        progress: { value in progress(value * 0.82) }) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                try? FileManager.default.removeItem(at: temporary)
+                completion(.failure(error))
+            case .success:
+                let engine = FFmpegEngine(input: temporary, output: output,
+                                          request: request,
+                                          duration: max(mediaDuration, 0.1),
+                                          copyOnly: true)
+                self.currentExporter = engine
+                engine.run(progress: { value in progress(0.82 + value * 0.18) }) { finalResult in
+                    try? FileManager.default.removeItem(at: temporary)
+                    completion(finalResult)
+                }
             }
         }
     }

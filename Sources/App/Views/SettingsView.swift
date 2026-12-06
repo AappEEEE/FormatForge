@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var storageUsage: Int64 = 0
     @State private var outputUsage: Int64 = 0
     @State private var toast: String?
+    @State private var enginePreference: EnginePreference = EnginePreference.current
 
     var body: some View {
         NavigationView {
@@ -53,6 +54,60 @@ struct SettingsView: View {
                                     )
                                 }
                                 .buttonStyle(PlainButtonStyle())
+                            }
+                        }
+
+                        GlassCard {
+                            VStack(alignment: .leading, spacing: 12) {
+                                SectionHeader(title: "转换引擎", subtitle: nil)
+
+                                HStack(spacing: 8) {
+                                    ForEach(EnginePreference.allCases) { preference in
+                                        Button {
+                                            enginePreference = preference
+                                            UserDefaults.standard.set(preference.rawValue,
+                                                                      forKey: EnginePreference.defaultsKey)
+                                        } label: {
+                                            Text(preference.title)
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                                .foregroundColor(enginePreference == preference
+                                                                 ? Theme.background
+                                                                 : Theme.textSecondary)
+                                                .frame(maxWidth: .infinity)
+                                                .padding(.vertical, 9)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                                        .fill(enginePreference == preference
+                                                              ? Theme.accent
+                                                              : Theme.cardRaised)
+                                                )
+                                        }
+                                        .buttonStyle(PlainButtonStyle())
+                                    }
+                                }
+
+                                Text(enginePreference.detail)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(Theme.textTertiary)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                Divider().background(Theme.stroke)
+
+                                HStack(spacing: 14) {
+                                    ForEach(ConversionEngine.allCases, id: \.self) { engine in
+                                        HStack(spacing: 5) {
+                                            Circle()
+                                                .fill(engine.isAvailable ? Theme.mint : Theme.textTertiary)
+                                                .frame(width: 6, height: 6)
+                                            Text(engine.title)
+                                                .font(.system(size: 11))
+                                                .foregroundColor(engine.isAvailable
+                                                                 ? Theme.textSecondary
+                                                                 : Theme.textTertiary)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
                             }
                         }
 

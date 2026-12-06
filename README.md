@@ -36,34 +36,54 @@ iOS 上打不开的「mp4/mov」，绝大多数是下面几种，**一个字节�
 
 `ContainerDoctor` 会手写扫描顶层 box、`ftyp` 品牌、`moov→trak→mdia→minf→stbl→stsd` 取 sample entry fourcc，给出「容器正常 / 可无损修复 / 需要转码」三态结论，并在可修复时给一个 **「切到原样封装」** 按钮——走 `AVAssetExportPresetPassthrough`，秒级完成，画质零损失。
 
+## 三套引擎，按任务自动选
+
+| 引擎 | 负责 | 特点 |
+| --- | --- | --- |
+| 原生 AVFoundation | MP4 / MOV / M4V、M4A / WAV / AIFF / CAF、GIF ↔ 视频、原样封装 | VideoToolbox 硬件编解码，最快；装不下 MKV / WEBM / AVI / FLV / TS |
+| FFmpeg（FFmpegKit） | MKV / WEBM / AVI / TS / FLV 容器、FLAC / ALAC / OGG / Opus / WMA / AC-3 | 全格式兜底；能流拷贝就绝不重编码 |
+| LAME | MP3 输出 | 系统没有 MP3 编码器，由 LAME 编，32–320 kbps |
+
+路由规则（`Sources/App/Engine/EngineRouter.swift`）：
+
+1. `原样封装` → 能直通就直通，秒级完成，画质零损失。
+2. 容器原生写不出来、但源文件系统能播 → **先硬件转码到 MP4，再由 FFmpeg 换容器**，速度接近纯原生。
+3. 源文件系统解不开（MKV 里的 HEVC、AVI 里的老编码）→ FFmpeg 直接解码，必要时软编。
+4. 目标容器不吃 H.264（AVI / WebM）→ 先试直通，失败自动重编码。
+
+设置里可以切「自动 / 原生优先 / FFmpeg 优先」；转换面板顶部会实时显示这次任务走哪个引擎、可能踩什么坑，不可行时按钮直接变灰并说明原因。
+
+## 格式矩阵
+
+- **视频输出**：`mp4 mov m4v mkv webm avi ts flv`
+- **音频输出**：`m4a mp3 wav aiff caf flac alac ogg opus ac3 wma`
+- **动图输出**：`gif`（视频 → GIF）或 `mp4`（GIF → 视频）
+- **画质预设**：原样封装 / 源分辨率 / 1080p / 720p / 540p / 480p / 360p
+- **输入**：不限。系统解不开的交给 FFmpeg 解；导入时探测不到时长也会明确提示，不会塞一个空任务进去。
+
 ## 功能
 
 | 能力 | 说明 |
 | --- | --- |
 | 无损封装 | `原样封装` 预设：只重写容器与编码标记，不重编码；可选去音轨、可裁剪 |
-| 视频转视频 | MP4 / MOV / M4V，四档画质 + 原样封装，可选去音轨、裁剪片段 |
-| 视频转音频 | M4A(AAC) / WAV / AIFF / CAF，码率 64–320 kbps、采样率 22.05–48 kHz、声道数可选 |
-| 音频转音频 | AAC 与 PCM 系格式互转（AVFoundation 原生编解码） |
+| 视频转视频 | 8 种容器 × 7 档画质，可选去音轨、精确裁剪 |
+| 视频转音频 | 11 种音频格式，码率 / 采样率 / 声道可调（MP3 走 LAME，其余走原生或 FFmpeg） |
+| 音频转音频 | 全格式互转，包括 FLAC / ALAC / OGG / Opus |
 | GIF ↔ 视频 | 视频转 GIF（帧率/宽度/片段可调）；GIF 转 MP4 |
 | 批量队列 | 串行执行、实时进度、单任务取消/重试/删除、后台保活、状态持久化 |
 | 素材库 | 文件/相册导入、缩略图缓存、重命名、删除，结果一键存相册或分享 |
-| 容器体检 | 导入视频后自动分析容器结构，解释"为什么 iOS 打不开" |
-
-## 格式矩阵
-
-- **输入**：`mp4 mov m4v mkv avi flv webm ts m2ts 3gp`、`mp3 m4a aac wav flac aiff caf`、`gif`
-- **输出**：视频 `mp4 / mov / m4v`；音频 `m4a / wav / aiff / caf`；动图 `gif / mp4`
-
-> MKV / FLV / WEBM / OGG 这些容器系统解码器不一定认，导入后会立刻探测时长与分辨率，读不到就直接提示，不会产生空任务。要全格式就得引 FFmpeg，见文末「可选增强」。
+| 容器体检 | 导入视频后自动分析容器结构，解释"为什么 iOS 打不开"，能无损修复就一键切过去 |
 
 ## 用 GitHub Actions 出 ipa
 
 1. 把本仓库推到你自己的 **Public** 仓库（或先 Fork）。
 2. **Actions** → `Build unsigned IPA` → **Run workflow**；push 到 `main` 会自动触发，打 `v1.0.0` 这类 tag 还会额外把 ipa 挂到 Release。
-3. 等 `macos-26` runner 跑完（首次约 4–6 分钟，含 `brew install xcodegen`）。
+3. 等 `macos-26` runner 跑完（首次约 6–10 分钟：要 `brew install xcodegen`，还要拉 60 MB 的 FFmpeg 二进制）。
 4. 在本次运行页面底部 **Artifacts** 下载 `FormatForge-unsigned-ipa`，解压出 `FormatForge-unsigned.ipa`。
 
 流水线：`xcodegen generate` → `xcodebuild -sdk iphoneos CODE_SIGNING_ALLOWED=NO` → 取 `Release-iphoneos/FormatForge.app` 装进 `Payload/` → `zip` 成 ipa。**不签名，也不需要账号**。
+
+如果 FFmpeg / LAME 的二进制在这台 runner 上拉不下来（网络或链接问题），流水线会**自动把 `project.minimal.yml` 覆盖成 `project.yml` 再编一次**——这时出的是精简包：MP4/MOV/M4V + M4A/WAV/AIFF/CAF + GIF↔视频全可用，其余格式在界面上显示为"引擎不可用"。日志里会有一条 `::warning::完整工程构建失败` 提醒。
 
 runner 会优先挑 `/Applications/Xcode_26*.app`（拿 iOS 26 SDK）。如果 `macos-26` 镜像暂时不可用，把 workflow 里 `runs-on` 改成 `macos-15` 也能构建——玻璃效果用 `#if compiler(>=6.2)` 做了条件编译，旧工具链会跳过，其余功能不受影响。
 
@@ -103,17 +123,21 @@ open FormatForge.xcodeproj      # 选自己的 Team 跑真机
 │  ├─ FormatForgeApp.swift           # 入口
 │  ├─ Models.swift                   # MediaFile / ConversionRequest / ConversionJob / MediaKind / VideoPreset
 │  ├─ Engine
-│  │  ├─ ContainerDoctor.swift       # MP4 box 扫描 + 容器体检 + 无损重封装（ContainerRepair）
-│  │  ├─ MediaProbe.swift            # 时长 / 分辨率 / 帧率 / 缩略图 / GIF 帧信息
-│  │  ├─ VideoExporter.swift         # 预设转码、去音轨、裁剪
-│  │  ├─ AudioExporter.swift         # AAC 直转；PCM 容器两段式中转
-│  │  └─ GifExporter.swift           # 视频→GIF、GIF→MP4
+│  │  ├─ EngineRouter.swift           # 三引擎路由：原生 / FFmpeg / LAME，含可行性判断
+│  │  ├─ ContainerDoctor.swift        # MP4 box 扫描 + 容器体检 + 无损重封装（ContainerRepair）
+│  │  ├─ FFmpegEngine.swift           # 全容器转码；流拷贝优先，失败自动软编重试
+│  │  ├─ MP3Encoder.swift             # AVAssetReader 解码 → LAME 编码
+│  │  ├─ MediaProbe.swift             # 时长 / 分辨率 / 帧率 / 缩略图 / GIF 帧信息
+│  │  ├─ VideoExporter.swift          # 预设转码、去音轨、裁剪
+│  │  ├─ AudioExporter.swift          # AAC 直转；PCM 容器两段式中转
+│  │  └─ GifExporter.swift            # 视频→GIF、GIF→MP4
 │  ├─ Store
-│  │  ├─ JobStore.swift              # 串行队列 + 后台保活 + 持久化
-│  │  └─ LibraryStore.swift          # 素材/产物目录、缩略图缓存
+│  │  ├─ JobStore.swift               # 串行队列 + 引擎编排 + 后台保活 + 持久化
+│  │  └─ LibraryStore.swift           # 素材/产物目录、缩略图缓存
 │  ├─ Support                        # Theme / LiquidGlass / Formatters / Pickers / AppSettings
 │  └─ Views                          # RootView / HomeView / JobsView / SettingsView / FormatSheet …
-├─ project.yml                       # XcodeGen 工程定义
+├─ project.yml                       # XcodeGen 工程定义（含 FFmpegKit + LAME 两个 SPM 包）
+├─ project.minimal.yml               # 精简工程：CI 拉不到二进制时自动回退到这个
 └─ tools/make_icon.py                # 生成 1024 图标
 ```
 
@@ -126,18 +150,35 @@ open FormatForge.xcodeproj      # 选自己的 Team 跑真机
 - `GlassButtonStyle` 在 iOS 26 用 `.glass` / `.glassProminent`，旧系统回退到深色药丸按钮
 - 全部走 `#if compiler(>=6.2)` + `if #available(iOS 26.0, *)`，在 Xcode 16 或 iOS 15–18 上自动降级成半透明卡片，不会白屏
 
-## 可选增强（想上全格式再动）
+## 关于 FFmpeg 这一层
 
-1. **MP3 输出**：AVFoundation 没有 MP3 编码器。加 `BB9z/LAME-xcframework`（或 `pro100andrey/lame`）SPM 依赖，在 `AudioExporter` 的 `.mp3` 分支接 LAME 编码。
-2. **MKV/AVI/WebM/OGG**：引 `arthenica/ffmpeg-kit-next`，但必须先在自己的 macOS 上按官方 Nix 流程产出 xcframework 并上传，CI 才不会卡住；同时注意 LGPL 与 App Store 的静态链接条款。
-3. 只想要更好的原生封装层：`starkdmi/MediaToolSwift`（MPL-2.0）覆盖无损裁剪/旋转与更多编码，可以直接顶掉 `VideoExporter`。
+用的是 `jaywcjlove/ffmpeg-kit` 1.7.0（SwiftPM binaryTarget，LGPL-3.0，仓库里自带 iOS/macOS 的 xcframework，CI 不需要自己编 FFmpeg）。它打的是 **FFmpeg core only** 构建，所以我只用了 core 里一定有的编码器：
+
+- 视频：`-c:v copy`（首选）或 `-c:v mpeg4`
+- 音频：`aac`、`pcm_s16le/be`、`flac`、`alac`、`ac3`、`wmav2`、`vorbis`/`opus`（native）
+
+**没有** x264 / libvpx / LAME / libopus。所以：
+
+- 想要 H.264 编码 → 走原生 VideoToolbox（`VideoExporter`），质量与速度都更好；
+- 想要 VP8/VP9（WebM）→ 目前只支持直通，源不是 VP9 时会失败，界面会提前提示改用 MKV；
+- MP3 → 由 `pro100andrey/lame` 1.2.6 单独提供。
+
+要 full 构建（含 x264/libvpx/libopus 等外部库）得自己在 macOS 上跑 `./ios.sh --full --enable-gpl` 产 xcframework，再替换 `project.yml` 里的包地址；那时注意 GPL 条款。
+
+## 可选增强
+
+1. **上 full FFmpeg**：在 macOS 上跑 `./ios.sh --full --enable-gpl` 产出含 x264 / libvpx / libopus 的 xcframework，替掉 `project.yml` 里的 `jaywcjlove/ffmpeg-kit`，再在 `FFmpegEngine` 的 `appendVideoArguments` 里把 `mpeg4` 换成 `libx264`、`appendAudioArguments` 里换成 `libopus`/`libvorbis`，WebM / AVI 就能真正编码。
+2. **更好的原生封装层**：`starkdmi/MediaToolSwift`（MPL-2.0）覆盖无损裁剪 / 旋转 / 更多编码参数，可以直接顶掉 `VideoExporter`。
+3. **多音轨与字幕**：现在只 `-map 0:v:0` + `0:a:0?`，要音轨选择和字幕烧录，改 `FFmpegEngine.appendVideoArguments` 的 map 参数即可，界面加一个 track 选择器。
 
 ## 已知限制
 
-- 转码走 `AVAssetExportSession`，硬件编码，速度与画质由系统决定；不支持两遍编码、自定义 GOP。
-- 无 ffmpeg，因此 MKV/AVI/WEBM/OGG、字幕轨、多音轨切换暂不支持。
+- 原生转码走 `AVAssetExportSession`，硬件编码，速度与画质由系统决定；不支持两遍编码、自定义 GOP。
+- FFmpeg 只有 core 编码器（`mpeg4` / `aac` / `flac` / `alac` / `ac3` / `wmav2` / native `vorbis`·`opus`），没有 x264 / libvpx / libopus —— 需要 H.264 时一律走原生 VideoToolbox，需要 VP9 时只能直通。
+- WebM 仅在源本身是 VP8/VP9 时能成功；AVI 的 H.264 直通不稳定，面板会提示改档位软编。
 - 后台转码用 `beginBackgroundTask`，被系统回收后任务会标记为「App 重启，任务已中断」，可从任务页一键重试。
 - 只有一个转换任务在跑（iPhone 上并发只会触发 jetsam）。
+- FFmpeg/LAME 的二进制靠 CI 联网拉取；拉不到时会自动出精简包（原生格式全可用）。
 
 ## 免责
 

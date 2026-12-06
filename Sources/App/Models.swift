@@ -49,16 +49,45 @@ enum VideoContainer: String, Codable, CaseIterable, Identifiable {
     case mp4
     case mov
     case m4v
+    case mkv
+    case webm
+    case avi
+    case ts
+    case flv
 
     var id: String { rawValue }
     var title: String { rawValue.uppercased() }
     var fileExtension: String { rawValue }
 
+    /// AVFoundation 能直接写出的容器；其余交给 FFmpeg。
+    var isNative: Bool {
+        switch self {
+        case .mp4, .mov, .m4v: return true
+        case .mkv, .webm, .avi, .ts, .flv: return false
+        }
+    }
+
+    /// 能把 H.264/H.265 + AAC 原样塞进去的容器（copy 友好）。
+    var supportsStreamCopy: Bool {
+        switch self {
+        case .mp4, .mov, .m4v, .mkv, .ts, .flv: return true
+        case .avi, .webm: return false
+        }
+    }
+
+    /// 容器本身是否接受 H.264 视频流（AVI 与 WebM 都不接受）。
+    var supportsH264: Bool {
+        switch self {
+        case .mp4, .mov, .m4v, .mkv, .ts, .flv: return true
+        case .avi, .webm: return false
+        }
+    }
+
     var avFileType: AVFileType {
         switch self {
-        case .mp4: return .mp4
         case .mov: return .mov
         case .m4v: return .m4v
+        default: return .mp4
         }
     }
 
@@ -67,8 +96,15 @@ enum VideoContainer: String, Codable, CaseIterable, Identifiable {
         case .mp4: return "通用性最好，绝大多数设备与平台直接播放"
         case .mov: return "QuickTime 原生容器，适合剪辑软件继续处理"
         case .m4v: return "Apple 生态常用，适合 iTunes / Apple TV 归类"
+        case .mkv: return "装得下任意编码，适合归档（FFmpeg 封装）"
+        case .webm: return "浏览器常用，需 VP8/VP9 + Opus/Vorbis（FFmpeg 封装）"
+        case .avi: return "老设备与老软件兼容，H.264 兼容性一般（FFmpeg 封装）"
+        case .ts: return "传输流，直播与电视盒子常用（FFmpeg 封装）"
+        case .flv: return "老式网络视频容器，体积小（FFmpeg 封装）"
         }
     }
+
+    var engineHint: String { isNative ? "原生" : "FFmpeg" }
 }
 
 enum VideoPreset: String, Codable, CaseIterable, Identifiable {
@@ -146,21 +182,69 @@ enum VideoPreset: String, Codable, CaseIterable, Identifiable {
 
 enum AudioContainer: String, Codable, CaseIterable, Identifiable {
     case m4a
+    case mp3
     case wav
     case aiff
     case caf
+    case flac
+    case alac
+    case ogg
+    case opus
+    case ac3
+    case wma
 
     var id: String { rawValue }
-    var title: String { rawValue.uppercased() }
-    var fileExtension: String { rawValue }
-    var isPCM: Bool { self != .m4a }
+
+    var title: String {
+        switch self {
+        case .alac: return "ALAC"
+        case .ac3: return "AC-3"
+        default: return rawValue.uppercased()
+        }
+    }
+
+    var fileExtension: String {
+        switch self {
+        case .alac: return "m4a"
+        default: return rawValue
+        }
+    }
+
+    var isPCM: Bool {
+        switch self {
+        case .wav, .aiff, .caf: return true
+        default: return false
+        }
+    }
+
+    /// AVFoundation 能直接写出的编码。
+    var isNative: Bool {
+        switch self {
+        case .m4a, .wav, .aiff, .caf: return true
+        case .mp3, .flac, .alac, .ogg, .opus, .ac3, .wma: return false
+        }
+    }
+
+    var usesLAME: Bool { self == .mp3 }
+
+    var engineHint: String {
+        if usesLAME { return "LAME" }
+        return isNative ? "原生" : "FFmpeg"
+    }
 
     var detail: String {
         switch self {
         case .m4a: return "AAC 压缩，体积小，通用播放器都能打开"
+        case .mp3: return "最通用的有损格式，LAME 编码，车机与老设备通吃"
         case .wav: return "无损 PCM，兼容 Windows / 安卓剪辑软件"
         case .aiff: return "无损 PCM，Apple 音频工作流常用"
         case .caf: return "Apple Core Audio 容器，支持高采样率"
+        case .flac: return "无损压缩，体积约为 WAV 的 60%"
+        case .alac: return "Apple 无损编码，装进 m4a 容器"
+        case .ogg: return "Ogg Vorbis，网页与开源生态常用"
+        case .opus: return "低码率高音质，语音与网页首选"
+        case .ac3: return "杜比数字，家庭影院与 DVD 时代通用"
+        case .wma: return "Windows Media Audio，老播放器兼容"
         }
     }
 }

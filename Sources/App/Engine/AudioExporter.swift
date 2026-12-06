@@ -40,6 +40,10 @@ final class AudioExporter {
                 request: ConversionRequest,
                 progress: @escaping (Double) -> Void,
                 completion: @escaping (Result<Void, Error>) -> Void) {
+        guard request.audioContainer.isNative else {
+            completion(.failure(ExportError.failed("原生引擎不支持 \(request.audioContainer.title)，需要 FFmpeg 或 LAME")))
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
             do {

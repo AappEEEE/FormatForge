@@ -13,10 +13,10 @@ permissions:
 jobs:
   build:
     # macos-26 自带 Xcode 26（iOS 26 SDK），Liquid Glass 才有得编。
-    # 如果镜像暂时不可用，把下面换成 macos-15：代码用 #if compiler(>=6.2) 保护，
+    # 如果镜像不可用，换成 macos-15：代码用 #if compiler(>=6.2) 保护，
     # 旧工具链会跳过玻璃效果，其余功能照常构建。
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 50
 
     steps:
       - name: Checkout
@@ -27,7 +27,6 @@ jobs:
           set -euo pipefail
           echo "Installed Xcodes:"
           ls /Applications | grep -i xcode || true
-          # 有 Xcode 26 就用它，否则回退到镜像默认
           CANDIDATE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -n "$CANDIDATE" ]; then
             sudo xcode-select -s "$CANDIDATE/Contents/Developer"
@@ -42,24 +41,48 @@ jobs:
           fi
           xcodegen --version
 
-      - name: Generate Xcode project
+      # 第一次尝试：完整工程（原生 + FFmpeg + LAME）
+      - name: Generate project (full)
         run: xcodegen generate --spec project.yml
 
-      - name: Build (no code signing)
+      - name: Build (full, with FFmpeg + LAME)
+        id: build_full
+        continue-on-error: true
         run: |
           set -o pipefail
-          xcodebuild \
-            -project FormatForge.xcodeproj \
-            -scheme FormatForge \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
+          xcodebuild -project FormatForge.xcodeproj -scheme FormatForge \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            DEVELOPMENT_TEAM="" \
-            build 2>&1 | tee build.log | tail -n 160
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            build 2>&1 | tee build-full.log | tail -n 200
+
+      # 二进制包拉不下来或链接失败时：退回精简工程，照样出可自签 ipa
+      - name: Fallback to minimal project
+        id: build_minimal
+        if: steps.build_full.outcome == 'failure'
+        run: |
+          echo "::warning::完整工程构建失败，改用精简工程（不含 FFmpeg / LAME）"
+          cp project.minimal.yml project.yml
+          rm -rf FormatForge.xcodeproj build
+          xcodegen generate --spec project.yml
+          set -o pipefail
+          xcodebuild -project FormatForge.xcodeproj -scheme FormatForge \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            build 2>&1 | tee build-minimal.log | tail -n 200
+
+      - name: Collect build log
+        if: always()
+        run: |
+          cat build-full.log build-minimal.log > build.log 2>/dev/null || true
+          echo "--- engines linked ---"
+          if grep -q "ffmpegkit" build-full.log 2>/dev/null; then
+            echo "full build attempted with FFmpegKit"
+          fi
+          tail -n 40 build.log || true
 
       - name: Package unsigned IPA
         run: |
@@ -74,7 +97,10 @@ jobs:
           echo "APP_PATH=$APP_PATH"
           rm -rf out && mkdir -p out/Payload
           cp -R "$APP_PATH" out/Payload/
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "out/Payload/$(basename "$APP_PATH")/Info.plist" || true
+          APP_NAME="$(basename "$APP_PATH")"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "out/Payload/$APP_NAME/Info.plist" || true
+          # 动态库清单（自签工具会一起重签 Frameworks 下的内容）
+          ls -1 "out/Payload/$APP_NAME/Frameworks" 2>/dev/null || echo "no embedded frameworks"
           cd out
           zip -qry FormatForge-unsigned.ipa Payload
           unzip -l FormatForge-unsigned.ipa | head -n 15

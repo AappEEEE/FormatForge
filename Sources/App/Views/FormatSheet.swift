@@ -13,6 +13,7 @@ struct FormatSheet: View {
 
     @State private var request: ConversionRequest
     @State private var report: ContainerReport?
+    @State private var sourceInfo: MediaInfo?
     @Environment(\.presentationMode) private var presentationMode
 
     init(files: [MediaFile], initial: ConversionRequest, onConfirm: @escaping (ConversionRequest) -> Void) {
@@ -80,6 +81,16 @@ struct FormatSheet: View {
         return "\(base)-\(request.shortTag).\(request.fileExtension)"
     }
 
+    /// 这次转换会走哪个引擎（纯计算，不碰磁盘）。
+    private var enginePlan: EnginePlan {
+        let playable = (sourceInfo?.hasVideo ?? false) || (sourceInfo?.hasAudio ?? false)
+        return EngineRouter.plan(for: request, sourceIsPlayable: playable)
+    }
+
+    private var engineWarning: String? {
+        EngineRouter.warning(for: request)
+    }
+
     var body: some View {
         ZStack {
             Theme.backgroundGradient.ignoresSafeArea()
@@ -93,6 +104,8 @@ struct FormatSheet: View {
                             request.videoPreset = .copy
                         }
                     }
+
+                    EngineStatusCard(plan: enginePlan, warning: engineWarning)
 
                     GlassCard {
                         ConversionOptionsEditor(request: $request, duration: sourceDuration)
@@ -152,7 +165,8 @@ struct FormatSheet: View {
                     } label: {
                         Text(files.count > 1 ? "开始转换 · \(files.count) 个文件" : "开始转换")
                     }
-                    .buttonStyle(PrimaryButtonStyle())
+                    .buttonStyle(PrimaryButtonStyle(enabled: enginePlan.isFeasible))
+                    .disabled(!enginePlan.isFeasible)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
@@ -166,11 +180,14 @@ struct FormatSheet: View {
 
     /// 只在单个视频文件时做容器体检，结果用来提示「这文件为什么打不开」。
     private func inspectContainer() {
-        guard files.count == 1, let file = files.first, file.kind == .video else { return }
-        let url = file.url
+        guard let first = files.first else { return }
+        let url = first.url
+        let needsReport = files.count == 1 && first.kind == .video
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = ContainerDoctor.inspect(url: url)
+            let info = MediaProbe.info(for: url)
+            let result = needsReport ? ContainerDoctor.inspect(url: url) : nil
             DispatchQueue.main.async {
+                self.sourceInfo = info
                 self.report = result
             }
         }
@@ -270,6 +287,68 @@ struct ContainerDiagnosisCard: View {
                         Label("切到原样封装", systemImage: "arrow.triangle.2.circlepath")
                     }
                     .buttonStyle(GlassButtonStyle(compact: true))
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 引擎状态卡片
+
+/// 让用户在点「开始转换」之前就知道会走哪个引擎、可能踩什么坑。
+struct EngineStatusCard: View {
+    var plan: EnginePlan
+    var warning: String?
+
+    private var tint: Color {
+        if !plan.isFeasible { return Theme.danger }
+        if warning != nil { return Theme.amber }
+        return Theme.mint
+    }
+
+    private var statusText: String {
+        if !plan.isFeasible { return "不可用" }
+        return warning == nil ? "就绪" : "注意"
+    }
+
+    var body: some View {
+        GlassCard(padding: 13) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: plan.engine.symbolName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(tint)
+                    Text(plan.badge)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(Theme.textPrimary)
+                    Spacer(minLength: 6)
+                    Text(statusText)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(tint)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule(style: .continuous).fill(tint.opacity(0.14))
+                        )
+                }
+
+                Text(plan.note)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let warning {
+                    Text(warning)
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if !plan.isFeasible && !plan.engine.unavailableHint.isEmpty {
+                    Text(plan.engine.unavailableHint)
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.danger)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
