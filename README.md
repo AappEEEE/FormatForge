@@ -6,7 +6,9 @@ iOS 端的视频 / 音频 / GIF 转换工厂：界面纯 SwiftUI，主引擎走 
 
 仓库自带 GitHub Actions 流水线：**Public 仓库、不要证书、不要 Apple 开发者账号**，push 即产出可自签安装的未签名 `.ipa`（约 10 MB，含 arm64 原生代码与 xcframework）。
 
-> 现成产物：打开 [Actions](https://github.com/AappEEEE/FormatForge/actions/workflows/build-ipa.yml) → 最新一次绿色运行 → 底部 Artifacts → `FormatForge-unsigned-ipa` → 解压得 `FormatForge-unsigned.ipa`。
+> **直接下载**：[Releases · latest](https://github.com/AappEEEE/FormatForge/releases/latest) → `FormatForge-unsigned.ipa`（main 每次构建成功都会自动覆盖更新这个 release）。
+>
+> 也可以在 [Actions](https://github.com/AappEEEE/FormatForge/actions/workflows/build-ipa.yml) → 某次绿色运行 → Artifacts 里取同一份包（保留 90 天）。
 
 ---
 
@@ -81,9 +83,13 @@ iOS 上打不开的「mp4/mov」，绝大多数是下面几种，**一个字节�
 ## 用 GitHub Actions 出 ipa
 
 1. 把本仓库推到你自己的 **Public** 仓库（或先 Fork）。
-2. **Actions** → `Build unsigned IPA` → **Run workflow**；push 到 `main` 会自动触发，打 `v1.0.0` 这类 tag 还会额外把 ipa 挂到 Release。
+2. **Actions** → `Build unsigned IPA` → **Run workflow**；push 到 `main` 会自动触发。
 3. 等 `macos-26` runner 跑完（首次约 6–10 分钟：要 `brew install xcodegen`，还要拉 60 MB 的 FFmpeg 二进制）。
-4. 在本次运行页面底部 **Artifacts** 下载 `FormatForge-unsigned-ipa`，解压出 `FormatForge-unsigned.ipa`。
+4. 产物两个出口，内容一样：
+   - **Releases**：[latest](https://github.com/AappEEEE/FormatForge/releases/latest) 上的 `FormatForge-unsigned.ipa`，main 每次构建成功就覆盖更新，页面里带提交 SHA、运行号、工具链版本、包大小与 SHA-256；
+   - **Artifacts**：本次运行页面底部 `FormatForge-unsigned-ipa`（保留 90 天）。
+
+发正式版：`git tag v1.0.0 && git push origin v1.0.0` → 会额外生成一个以该 tag 命名、带自动更新说明的 Release，同时把 ipa 挂上去。
 
 流水线：`xcodegen generate` → `xcodebuild -sdk iphoneos CODE_SIGNING_ALLOWED=NO` → 取 `Release-iphoneos/FormatForge.app` 装进 `Payload/` → `zip` 成 ipa。**不签名，也不需要账号**。
 

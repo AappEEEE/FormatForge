@@ -23,6 +23,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Select Xcode
+        id: toolchain
         run: |
           set -euo pipefail
           echo "Installed Xcodes:"
@@ -32,7 +33,10 @@ jobs:
             sudo xcode-select -s "$CANDIDATE/Contents/Developer"
           fi
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "ios sdk $SDK_VERSION"
+          echo "xcode=$(xcodebuild -version | head -n 1 | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+          echo "sdk=$SDK_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Install XcodeGen
         run: |
@@ -85,6 +89,7 @@ jobs:
           tail -n 40 build.log || true
 
       - name: Package unsigned IPA
+        id: package
         run: |
           set -euo pipefail
           PRODUCTS="build/Build/Products/Release-iphoneos"
@@ -105,6 +110,16 @@ jobs:
           zip -qry FormatForge-unsigned.ipa Payload
           unzip -l FormatForge-unsigned.ipa | head -n 15
           ls -lh FormatForge-unsigned.ipa
+          SHA="$(shasum -a 256 FormatForge-unsigned.ipa | awk '{print $1}')"
+          SIZE="$(stat -f%z FormatForge-unsigned.ipa)"
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+          # 标记本次是否用的是精简工程
+          if [ -f ../build-minimal.log ]; then
+            echo "flavor=minimal（不含 FFmpeg / LAME）" >> "$GITHUB_OUTPUT"
+          else
+            echo "flavor=full（原生 + FFmpeg + LAME）" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
@@ -112,7 +127,7 @@ jobs:
           name: FormatForge-unsigned-ipa
           path: out/FormatForge-unsigned.ipa
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
 
       - name: Upload build log
         if: always()
@@ -123,9 +138,50 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Attach IPA to release
+      # main 分支每次构建成功 → 滚动更新同一个 release（tag: latest），
+      # 同名 asset 直接覆盖，下载页永远是最新一版。
+      - name: Publish rolling release (main)
+        if: github.ref == 'refs/heads/main' && success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          target_commitish: ${{ github.sha }}
+          name: Latest unsigned build（格式转换）
+          make_latest: true
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          files: out/FormatForge-unsigned.ipa
+          body: |
+            > 未签名 ipa：包内**没有 `_CodeSignature`**，需要自己用 Sideloadly / AltStore / TrollStore / codesign 签名后安装。
+
+            | 项 | 值 |
+            | --- | --- |
+            | 分支 | `${{ github.ref_name }}` |
+            | 提交 | `${{ github.sha }}` |
+            | 运行号 | `#${{ github.run_number }}` |
+            | 工具链 | Xcode ${{ steps.toolchain.outputs.xcode }} · iOS SDK ${{ steps.toolchain.outputs.sdk }} |
+            | 引擎 | ${{ steps.package.outputs.flavor }} |
+            | 大小 | ${{ steps.package.outputs.size }} 字节 |
+            | SHA-256 | `${{ steps.package.outputs.sha256 }}` |
+
+            自签参考：
+
+            ```
+            unzip FormatForge-unsigned.ipa
+            # Sideloadly 拖入 ipa → 填 Apple ID → Start（自由证书 7 天）
+            # 或用 TrollStore（支持的系统版本可永久安装）
+            ```
+
+            构建记录：[#${{ github.run_number }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
+
+      # 打 tag（v1.0.0 之类）→ 发正式 release，附带自动生成的更新说明
+      - name: Publish tagged release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: out/FormatForge-unsigned.ipa
+          tag_name: ${{ github.ref_name }}
+          name: 格式转换 ${{ github.ref_name }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          files: out/FormatForge-unsigned.ipa
