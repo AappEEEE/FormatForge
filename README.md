@@ -1,0 +1,144 @@
+# FormatForge · 格式转换
+
+iOS 端的视频 / 音频 / GIF 转换工厂，纯原生 SwiftUI + AVFoundation，**零第三方依赖、零网络请求**。所有转换在本机完成，文件不出设备。
+
+仓库自带 GitHub Actions 流水线：**Public 仓库、不要证书、不要 Apple 开发者账号**，push 即产出可自签安装的未签名 `.ipa`。
+
+---
+
+## 先说调研：GitHub 上有没有能直接拿来用的成品？
+
+有库，没有能直接 fork 出 App 的成品。2026-12 的实测结果：
+
+| 项目 | ★ | 协议 | 状态 | 能不能直接用 |
+| --- | --- | --- | --- | --- |
+| [kingslay/KSPlayer](https://github.com/kingslay/KSPlayer) | 1.7k | LGPL | 活跃 | 播放器内核（FFmpeg + AVPlayer），不含转换 UI |
+| [NextLevel/NextLevelSessionExporter](https://github.com/NextLevel/NextLevelSessionExporter) | 280 | MIT | 活跃 | 只是 AVFoundation 导出的封装，能力比 `AVAssetExportSession` 多一点点 |
+| [starkdmi/MediaToolSwift](https://github.com/starkdmi/MediaToolSwift) | 149 | MPL-2.0 | 活跃 | 最接近需求的库：无损裁剪/旋转、H.264/HEVC/ProRes 转码、AAC/FLAC/ALAC/PCM 音频，**但不支持 MP3 输出** |
+| [arthenica/ffmpeg-kit-next](https://github.com/arthenica/ffmpeg-kit-next) | 218 | LGPL-3.0 | 活跃 | 全格式，但**官方不发布预编译包**，必须 Nix/MSYS2 本地构建，CI 里拉不到 |
+| [nnathan/Gauss](https://github.com/nnathan/Gauss) | 6 | GPL-3.0 | 活跃 | iOS 16+ 的压缩/裁剪 App，只做体积压缩，格式矩阵很窄 |
+| [aalemoro/Verto](https://github.com/aalemoro/Verto) | 6 | MIT | 活跃 | SwiftUI 零依赖，图片/视频/音频/PDF 转换，工程规模小、音频只到 m4a |
+| [kewlbear/FFmpeg-iOS](https://github.com/kewlbear/FFmpeg-iOS) | 312 | LGPL | 2023 停更 | 老 FFmpeg 交叉编译脚本，接进来成本高 |
+| arthenica/ffmpeg-kit | — | LGPL | 已归档 | 原版，已停止维护 |
+
+**结论**：想要"一次 `git push` 就出 ipa"，最稳的是不引 SPM 重依赖。FFmpeg 系会在 CI 里卡在构建预编译包上；MediaToolSwift 会把编译目标抬到 iOS 15+ 并带入 MPL 约束，而且它也不解决你真正遇到的那个问题——容器。所以这个项目自己写了 `ContainerDoctor`，把"文件看着是 mp4 但 iOS 打不开"这一类问题就地解决，其余走 AVFoundation 原生能力。
+
+## 你遇到的那个问题：容器不对，不是编码不对
+
+iOS 上打不开的「mp4/mov」，绝大多数是下面几种，**一个字节的码流都不用改，重写容器头就能修**：
+
+| 症状 | 真实原因 | 处理 |
+| --- | --- | --- |
+| 时长显示 0:00 / 进度条拖不动 | `moov` 在文件末尾（未做 faststart） | 原样封装时加 `shouldOptimizeForNetworkUse`，`moov` 前移 |
+| 完全无法预览 | 分片 MP4（`moof`/`mvex`），QuickTime 系不认 | 重封装为普通 MP4 |
+| 有画面没声音，或直接黑屏 | HEVC 被标成 `hev1`（参数集内嵌），Apple 只认 `hvc1` | 重封装时按 `hvc1` 写 sample entry |
+| 播放器秒退 | 视频编码是 AV1 / VP9、音频是 Opus 塞在 mp4 里 | 只能转码，App 会直接告诉你 |
+
+`ContainerDoctor` 会手写扫描顶层 box、`ftyp` 品牌、`moov→trak→mdia→minf→stbl→stsd` 取 sample entry fourcc，给出「容器正常 / 可无损修复 / 需要转码」三态结论，并在可修复时给一个 **「切到原样封装」** 按钮——走 `AVAssetExportPresetPassthrough`，秒级完成，画质零损失。
+
+## 功能
+
+| 能力 | 说明 |
+| --- | --- |
+| 无损封装 | `原样封装` 预设：只重写容器与编码标记，不重编码；可选去音轨、可裁剪 |
+| 视频转视频 | MP4 / MOV / M4V，四档画质 + 原样封装，可选去音轨、裁剪片段 |
+| 视频转音频 | M4A(AAC) / WAV / AIFF / CAF，码率 64–320 kbps、采样率 22.05–48 kHz、声道数可选 |
+| 音频转音频 | AAC 与 PCM 系格式互转（AVFoundation 原生编解码） |
+| GIF ↔ 视频 | 视频转 GIF（帧率/宽度/片段可调）；GIF 转 MP4 |
+| 批量队列 | 串行执行、实时进度、单任务取消/重试/删除、后台保活、状态持久化 |
+| 素材库 | 文件/相册导入、缩略图缓存、重命名、删除，结果一键存相册或分享 |
+| 容器体检 | 导入视频后自动分析容器结构，解释"为什么 iOS 打不开" |
+
+## 格式矩阵
+
+- **输入**：`mp4 mov m4v mkv avi flv webm ts m2ts 3gp`、`mp3 m4a aac wav flac aiff caf`、`gif`
+- **输出**：视频 `mp4 / mov / m4v`；音频 `m4a / wav / aiff / caf`；动图 `gif / mp4`
+
+> MKV / FLV / WEBM / OGG 这些容器系统解码器不一定认，导入后会立刻探测时长与分辨率，读不到就直接提示，不会产生空任务。要全格式就得引 FFmpeg，见文末「可选增强」。
+
+## 用 GitHub Actions 出 ipa
+
+1. 把本仓库推到你自己的 **Public** 仓库（或先 Fork）。
+2. **Actions** → `Build unsigned IPA` → **Run workflow**；push 到 `main` 会自动触发，打 `v1.0.0` 这类 tag 还会额外把 ipa 挂到 Release。
+3. 等 `macos-26` runner 跑完（首次约 4–6 分钟，含 `brew install xcodegen`）。
+4. 在本次运行页面底部 **Artifacts** 下载 `FormatForge-unsigned-ipa`，解压出 `FormatForge-unsigned.ipa`。
+
+流水线：`xcodegen generate` → `xcodebuild -sdk iphoneos CODE_SIGNING_ALLOWED=NO` → 取 `Release-iphoneos/FormatForge.app` 装进 `Payload/` → `zip` 成 ipa。**不签名，也不需要账号**。
+
+runner 会优先挑 `/Applications/Xcode_26*.app`（拿 iOS 26 SDK）。如果 `macos-26` 镜像暂时不可用，把 workflow 里 `runs-on` 改成 `macos-15` 也能构建——玻璃效果用 `#if compiler(>=6.2)` 做了条件编译，旧工具链会跳过，其余功能不受影响。
+
+## 自签安装
+
+ipa 里的二进制没签名，装真机前自己签一次：
+
+- **Sideloadly / AltStore / SideStore**：ipa 拖进去，登自己的 Apple ID，工具自动重签安装。免费账号 7 天有效期，到期续签。
+- **TrollStore**（支持的版本）：直接装，无需证书、不掉签。
+- **命令行**：
+
+```bash
+unzip FormatForge-unsigned.ipa -d work
+codesign -f -s "Apple Development: YOUR_NAME (TEAMID)" \
+  --entitlements entitlements.plist work/Payload/FormatForge.app
+cd work && zip -qry ../FormatForge-signed.ipa Payload
+```
+
+Bundle ID 是 `com.formatforge.app`，可以随意改。同一免费账号下最多 3 个自签 App。
+
+## 本地构建（macOS）
+
+```bash
+brew install xcodegen
+xcodegen generate
+open FormatForge.xcodeproj      # 选自己的 Team 跑真机
+```
+
+## 目录结构
+
+```
+.
+├─ .github/workflows/build-ipa.yml   # 未签名 ipa 流水线
+├─ Config/Info.plist                 # 中文名、相册权限、文件共享、后台音频、Dark 模式
+├─ Resources/Assets.xcassets         # AppIcon（单尺寸 1024）+ AccentColor
+├─ Sources/App
+│  ├─ FormatForgeApp.swift           # 入口
+│  ├─ Models.swift                   # MediaFile / ConversionRequest / ConversionJob / MediaKind / VideoPreset
+│  ├─ Engine
+│  │  ├─ ContainerDoctor.swift       # MP4 box 扫描 + 容器体检 + 无损重封装（ContainerRepair）
+│  │  ├─ MediaProbe.swift            # 时长 / 分辨率 / 帧率 / 缩略图 / GIF 帧信息
+│  │  ├─ VideoExporter.swift         # 预设转码、去音轨、裁剪
+│  │  ├─ AudioExporter.swift         # AAC 直转；PCM 容器两段式中转
+│  │  └─ GifExporter.swift           # 视频→GIF、GIF→MP4
+│  ├─ Store
+│  │  ├─ JobStore.swift              # 串行队列 + 后台保活 + 持久化
+│  │  └─ LibraryStore.swift          # 素材/产物目录、缩略图缓存
+│  ├─ Support                        # Theme / LiquidGlass / Formatters / Pickers / AppSettings
+│  └─ Views                          # RootView / HomeView / JobsView / SettingsView / FormatSheet …
+├─ project.yml                       # XcodeGen 工程定义
+└─ tools/make_icon.py                # 生成 1024 图标
+```
+
+## iOS 26 Liquid Glass
+
+`Support/LiquidGlass.swift` 里统一封装：
+
+- `ffGlassCard(cornerRadius:)` → `.glassEffect(.regular, in: .rect(cornerRadius:))`
+- `GlassEffectContainer` 包裹相邻玻璃元素，避免采样相互打架
+- `GlassButtonStyle` 在 iOS 26 用 `.glass` / `.glassProminent`，旧系统回退到深色药丸按钮
+- 全部走 `#if compiler(>=6.2)` + `if #available(iOS 26.0, *)`，在 Xcode 16 或 iOS 15–18 上自动降级成半透明卡片，不会白屏
+
+## 可选增强（想上全格式再动）
+
+1. **MP3 输出**：AVFoundation 没有 MP3 编码器。加 `BB9z/LAME-xcframework`（或 `pro100andrey/lame`）SPM 依赖，在 `AudioExporter` 的 `.mp3` 分支接 LAME 编码。
+2. **MKV/AVI/WebM/OGG**：引 `arthenica/ffmpeg-kit-next`，但必须先在自己的 macOS 上按官方 Nix 流程产出 xcframework 并上传，CI 才不会卡住；同时注意 LGPL 与 App Store 的静态链接条款。
+3. 只想要更好的原生封装层：`starkdmi/MediaToolSwift`（MPL-2.0）覆盖无损裁剪/旋转与更多编码，可以直接顶掉 `VideoExporter`。
+
+## 已知限制
+
+- 转码走 `AVAssetExportSession`，硬件编码，速度与画质由系统决定；不支持两遍编码、自定义 GOP。
+- 无 ffmpeg，因此 MKV/AVI/WEBM/OGG、字幕轨、多音轨切换暂不支持。
+- 后台转码用 `beginBackgroundTask`，被系统回收后任务会标记为「App 重启，任务已中断」，可从任务页一键重试。
+- 只有一个转换任务在跑（iPhone 上并发只会触发 jetsam）。
+
+## 免责
+
+仅供个人学习与自用。转换自己拥有版权的内容。

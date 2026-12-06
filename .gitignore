@@ -1,0 +1,25 @@
+# macOS
+.DS_Store
+
+# XcodeGen 生成物
+*.xcodeproj/
+*.xcworkspace/
+
+# 构建产物
+build/
+DerivedData/
+build.log
+out/
+*.ipa
+*.dSYM.zip
+
+# 本地签名
+*.mobileprovision
+*.p12
+*.cer
+ExportOptions.plist
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved

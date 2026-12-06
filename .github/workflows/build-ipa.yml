@@ -1,0 +1,105 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ "v*" ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # macos-26 自带 Xcode 26（iOS 26 SDK），Liquid Glass 才有得编。
+    # 如果镜像暂时不可用，把下面换成 macos-15：代码用 #if compiler(>=6.2) 保护，
+    # 旧工具链会跳过玻璃效果，其余功能照常构建。
+    runs-on: macos-26
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          echo "Installed Xcodes:"
+          ls /Applications | grep -i xcode || true
+          # 有 Xcode 26 就用它，否则回退到镜像默认
+          CANDIDATE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$CANDIDATE" ]; then
+            sudo xcode-select -s "$CANDIDATE/Contents/Developer"
+          fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Build (no code signing)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project FormatForge.xcodeproj \
+            -scheme FormatForge \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build 2>&1 | tee build.log | tail -n 160
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          PRODUCTS="build/Build/Products/Release-iphoneos"
+          APP_PATH="$(find "$PRODUCTS" -maxdepth 1 -name '*.app' -type d | head -n 1)"
+          if [ -z "$APP_PATH" ]; then
+            echo "no .app found in $PRODUCTS"
+            ls -R "$PRODUCTS" || true
+            exit 1
+          fi
+          echo "APP_PATH=$APP_PATH"
+          rm -rf out && mkdir -p out/Payload
+          cp -R "$APP_PATH" out/Payload/
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "out/Payload/$(basename "$APP_PATH")/Info.plist" || true
+          cd out
+          zip -qry FormatForge-unsigned.ipa Payload
+          unzip -l FormatForge-unsigned.ipa | head -n 15
+          ls -lh FormatForge-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FormatForge-unsigned-ipa
+          path: out/FormatForge-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Attach IPA to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/FormatForge-unsigned.ipa
+          generate_release_notes: true

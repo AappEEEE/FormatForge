@@ -1,0 +1,300 @@
+//
+//  JobStore.swift
+//  FormatForge
+//
+//  转换队列：串行执行、进度广播、取消、持久化与后台保活。
+//
+
+import Foundation
+import UIKit
+
+protocol JobCancellable: AnyObject {
+    func cancel()
+}
+
+extension VideoExporter: JobCancellable {}
+extension AudioExporter: JobCancellable {}
+extension GifExporter: JobCancellable {}
+
+final class JobStore: ObservableObject {
+    @Published private(set) var jobs: [ConversionJob] = []
+    @Published var backgroundMessage: String = ""
+
+    private let stateURL: URL
+    private let lock = NSLock()
+    private var currentExporter: JobCancellable?
+    private var currentJobID: UUID?
+    private var processing = false
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+    init() {
+        let support = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let stateDir = support.appendingPathComponent("State", isDirectory: true)
+        try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
+        stateURL = stateDir.appendingPathComponent("jobs.json")
+        load()
+    }
+
+    // MARK: - 查询
+
+    var activeCount: Int {
+        jobs.filter { !$0.status.isFinished }.count
+    }
+
+    var runningJob: ConversionJob? {
+        jobs.first(where: { $0.status == .running })
+    }
+
+    var pendingCount: Int {
+        jobs.filter { $0.status == .queued }.count
+    }
+
+    // MARK: - 入队
+
+    func enqueue(_ job: ConversionJob) {
+        DispatchQueue.main.async {
+            self.jobs.append(job)
+            self.persist()
+            self.processNext()
+        }
+    }
+
+    func enqueue(_ newJobs: [ConversionJob]) {
+        DispatchQueue.main.async {
+            self.jobs.append(contentsOf: newJobs)
+            self.persist()
+            self.processNext()
+        }
+    }
+
+    // MARK: - 取消 / 删除
+
+    func cancel(_ id: UUID) {
+        DispatchQueue.main.async {
+            guard let index = self.jobs.firstIndex(where: { $0.id == id }) else { return }
+            switch self.jobs[index].status {
+            case .queued:
+                self.jobs[index].status = .cancelled
+                self.jobs[index].finishedAt = Date()
+                self.jobs[index].message = "已取消"
+                self.persist()
+            case .running:
+                self.jobs[index].message = "正在取消…"
+                if self.currentJobID == id {
+                    self.currentExporter?.cancel()
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    func retry(_ id: UUID) {
+        DispatchQueue.main.async {
+            guard let index = self.jobs.firstIndex(where: { $0.id == id }) else { return }
+            self.jobs[index].status = .queued
+            self.jobs[index].progress = 0
+            self.jobs[index].message = ""
+            self.jobs[index].finishedAt = nil
+            self.jobs[index].outputBytes = 0
+            self.persist()
+            self.processNext()
+        }
+    }
+
+    func remove(_ id: UUID) {
+        DispatchQueue.main.async {
+            guard let index = self.jobs.firstIndex(where: { $0.id == id }) else { return }
+            if self.jobs[index].status == .running {
+                self.currentExporter?.cancel()
+            }
+            let job = self.jobs[index]
+            if job.status == .completed {
+                try? FileManager.default.removeItem(at: job.outputURL)
+            }
+            self.jobs.remove(at: index)
+            self.persist()
+        }
+    }
+
+    func clearFinished() {
+        DispatchQueue.main.async {
+            let finished = self.jobs.filter { $0.status.isFinished }
+            for job in finished {
+                if job.status == .completed {
+                    try? FileManager.default.removeItem(at: job.outputURL)
+                }
+            }
+            self.jobs.removeAll { $0.status.isFinished }
+            self.persist()
+        }
+    }
+
+    // MARK: - 执行
+
+    private func processNext() {
+        lock.lock()
+        if processing {
+            lock.unlock()
+            return
+        }
+        guard let next = jobs.first(where: { $0.status == .queued }) else {
+            lock.unlock()
+            return
+        }
+        processing = true
+        lock.unlock()
+
+        beginBackgroundTask()
+        run(next.id)
+    }
+
+    private func run(_ id: UUID) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else {
+            finishProcessing()
+            return
+        }
+        jobs[index].status = .running
+        jobs[index].progress = 0
+        jobs[index].message = ""
+        let job = jobs[index]
+        currentJobID = id
+        persist()
+
+        let progressHandler: (Double) -> Void = { [weak self] value in
+            guard let self = self else { return }
+            guard let index = self.jobs.firstIndex(where: { $0.id == id }) else { return }
+            self.jobs[index].progress = min(max(value, 0), 1)
+        }
+
+        let completion: (Result<Void, Error>) -> Void = { [weak self] result in
+            self?.complete(id, result: result)
+        }
+
+        let request = job.request
+        let input = job.inputURL
+        let output = job.outputURL
+
+        // 清理可能残留的半成品
+        try? FileManager.default.removeItem(at: output)
+
+        switch request.kind {
+        case .video:
+            if request.videoPreset == .copy {
+                let repair = ContainerRepair()
+                currentExporter = repair
+                repair.run(input: input, output: output, request: request,
+                           progress: progressHandler, completion: completion)
+                return
+            }
+            let exporter = VideoExporter()
+            currentExporter = exporter
+            exporter.export(input: input, output: output, request: request,
+                            progress: progressHandler, completion: completion)
+        case .audio:
+            let exporter = AudioExporter()
+            currentExporter = exporter
+            exporter.export(input: input, output: output, request: request,
+                            progress: progressHandler, completion: completion)
+        case .gif:
+            let exporter = GifExporter()
+            currentExporter = exporter
+            if MediaKind.detect(from: input) == .gif {
+                exporter.exportMovieFromGIF(input: input, output: output, request: request,
+                                            progress: progressHandler, completion: completion)
+            } else {
+                exporter.exportGIF(input: input, output: output, request: request,
+                                   progress: progressHandler, completion: completion)
+            }
+        }
+    }
+
+    private func complete(_ id: UUID, result: Result<Void, Error>) {
+        DispatchQueue.main.async {
+            defer { self.finishProcessing() }
+            guard let index = self.jobs.firstIndex(where: { $0.id == id }) else { return }
+            let output = self.jobs[index].outputURL
+            switch result {
+            case .success:
+                self.jobs[index].status = .completed
+                self.jobs[index].progress = 1
+                self.jobs[index].finishedAt = Date()
+                self.jobs[index].message = ""
+                let attributes = try? FileManager.default.attributesOfItem(atPath: output.path)
+                self.jobs[index].outputBytes = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+            case .failure(let error):
+                try? FileManager.default.removeItem(at: output)
+                if let exportError = error as? ExportError, case .cancelled = exportError {
+                    self.jobs[index].status = .cancelled
+                    self.jobs[index].message = "已取消"
+                } else {
+                    self.jobs[index].status = .failed
+                    self.jobs[index].message = error.localizedDescription
+                }
+                self.jobs[index].finishedAt = Date()
+            }
+            self.persist()
+        }
+    }
+
+    private func finishProcessing() {
+        lock.lock()
+        processing = false
+        currentExporter = nil
+        currentJobID = nil
+        lock.unlock()
+        endBackgroundTask()
+        processNext()
+    }
+
+    // MARK: - 后台保活
+
+    private func beginBackgroundTask() {
+        DispatchQueue.main.async {
+            if self.backgroundTask != .invalid { return }
+            self.backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "FormatForgeConversion") { [weak self] in
+                self?.endBackgroundTask()
+            }
+        }
+    }
+
+    private func endBackgroundTask() {
+        DispatchQueue.main.async {
+            guard self.backgroundTask != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(self.backgroundTask)
+            self.backgroundTask = .invalid
+        }
+    }
+
+    // MARK: - 持久化
+
+    private func persist() {
+        let snapshot = jobs
+        let url = stateURL
+        DispatchQueue.global(qos: .utility).async {
+            do {
+                let data = try JSONEncoder().encode(snapshot)
+                try data.write(to: url, options: .atomic)
+            } catch {
+                // 持久化失败不影响转换本身。
+            }
+        }
+    }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: stateURL),
+              let decoded = try? JSONDecoder().decode([ConversionJob].self, from: data) else {
+            jobs = []
+            return
+        }
+        var restored = decoded
+        for index in restored.indices {
+            if restored[index].status == .running || restored[index].status == .queued {
+                restored[index].status = .failed
+                restored[index].message = "App 重启，任务已中断"
+                restored[index].finishedAt = Date()
+            }
+        }
+        jobs = restored
+    }
+}
