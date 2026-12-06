@@ -422,6 +422,28 @@ struct ConversionOptionsEditor: View {
                     .foregroundColor(Theme.textTertiary)
             }
 
+            ChipRow(title: "壁纸尺寸",
+                    items: ["不启用"] + WallpaperPreset.allCases.map { $0.title },
+                    label: { $0 },
+                    selection: Binding(get: { request.livePhotoWallpaperPreset?.title ?? "不启用" },
+                                       set: { title in
+                                           request.livePhotoWallpaperPreset = WallpaperPreset.allCases.first { $0.title == title }
+                                       }))
+
+            if request.livePhotoWallpaperPreset != nil {
+                ChipRow(title: "壁纸适配",
+                        items: WallpaperFit.allCases.map { $0.title },
+                        label: { $0 },
+                        selection: Binding(get: { (request.livePhotoWallpaperFit ?? .fill).title },
+                                           set: { title in
+                                               request.livePhotoWallpaperFit = WallpaperFit.allCases.first { $0.title == title }
+                                           }))
+                Text("壁纸模式会重编码成竖屏满屏、把静帧钉在首帧，锁屏解锁时不再跳帧。")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.mint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             ChipRow(title: "静帧格式",
                     items: StillFormat.allCases,
                     label: { $0.title },

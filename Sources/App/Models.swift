@@ -294,6 +294,12 @@ struct ConversionRequest: Codable, Equatable {
     /// 实况照片选项。同样用可选值兼容旧持久化。
     var livePhotoOptions: LivePhotoOptions?
 
+    /// 锁屏壁纸预设。非空时先按机型屏幕分辨率重编码成竖屏满屏短片，再把静帧钉在首帧。
+    var livePhotoWallpaperPreset: WallpaperPreset?
+
+    /// 壁纸的适配方式（铺满裁切 / 完整留边）。
+    var livePhotoWallpaperFit: WallpaperFit?
+
     /// 图片选项的统一入口（未设置时返回默认值）。
     var image: ImageOptions {
         get { imageOptions ?? ImageOptions() }

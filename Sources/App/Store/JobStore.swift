@@ -192,6 +192,48 @@ final class JobStore: ObservableObject {
             let still = output.deletingPathExtension()
                 .appendingPathExtension(options.stillFormat.fileExtension)
             try? FileManager.default.removeItem(at: still)
+
+            // 壁纸模式：先按机型屏幕分辨率重编码成竖屏满屏短片，静帧随后由 builder 锚定在首帧。
+            if let preset = request.livePhotoWallpaperPreset {
+                let folder = output.deletingLastPathComponent()
+                let tempVideo = folder.appendingPathComponent("wallpaper-\(UUID().uuidString).mov")
+                let tempStill = folder.appendingPathComponent("wallpaper-\(UUID().uuidString).\(options.stillFormat.fileExtension)")
+                let range = CMTimeRange(start: CMTime(seconds: max(0, options.startTime), preferredTimescale: 600),
+                                        duration: CMTime(seconds: max(0.5, options.duration), preferredTimescale: 600))
+                let renderer = LivePhotoWallpaperRenderer(input: input,
+                                                         outputVideo: tempVideo,
+                                                         outputStill: tempStill,
+                                                         preset: preset,
+                                                         fit: request.livePhotoWallpaperFit ?? .fill,
+                                                         trimRange: range,
+                                                         stillFormat: options.stillFormat,
+                                                         stillQuality: options.stillQuality)
+                currentExporter = renderer
+                renderer.run(progress: { value in progressHandler(value * 0.55) }) { [weak self] result in
+                    switch result {
+                    case .failure(let error):
+                        try? FileManager.default.removeItem(at: tempVideo)
+                        try? FileManager.default.removeItem(at: tempStill)
+                        self?.complete(id, result: .failure(error))
+                    case .success:
+                        var trimmed = options
+                        trimmed.startTime = 0
+                        trimmed.stillTime = 0
+                        let builder = LivePhotoBuilder(inputVideo: tempVideo,
+                                                       stillOutput: still,
+                                                       videoOutput: output,
+                                                       options: trimmed)
+                        self?.currentExporter = builder
+                        builder.run(progress: { value in progressHandler(0.55 + value * 0.45) }) { buildResult in
+                            try? FileManager.default.removeItem(at: tempVideo)
+                            try? FileManager.default.removeItem(at: tempStill)
+                            self?.complete(id, result: buildResult.map { _ in () })
+                        }
+                    }
+                }
+                return
+            }
+
             let builder = LivePhotoBuilder(inputVideo: input,
                                            stillOutput: still,
                                            videoOutput: output,
